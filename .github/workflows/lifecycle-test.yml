@@ -9,7 +9,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          bash -n linux/schoolboy/schoolboy linux/schoolboy/upgrade-iroh.sh
+          for script in schoolboy upgrade-iroh.sh upgrade-cumulative.sh; do bash -n "linux/schoolboy/$script"; done
+          # Synthetic backup/restore test; never uses real SSH keys.
+          d=$(mktemp -d)
+          mkdir -m 700 "$d/keys" "$d/vault"
+          printf original > "$d/keys/key"
+          chmod 600 "$d/keys/key"
+          tar --acls --xattrs --numeric-owner -cpf "$d/vault/keys.tar" -C "$d" keys
+          printf changed > "$d/keys/key"
+          chmod 644 "$d/keys/key"
+          tar --acls --xattrs --numeric-owner -xpf "$d/vault/keys.tar" -C "$d"
+          test "$(cat "$d/keys/key")" = original
+          test "$(stat -c %a "$d/keys/key")" = 600
+          rm -rf "$d"
           sudo apt-get update
           sudo apt-get install -y tmux
           sudo useradd -m -s /bin/bash schoolboy
@@ -67,10 +79,10 @@ jobs:
           chmod +x release/iroh-ssh
           release/iroh-ssh version
           (cd release && sha256sum schoolboy upgrade-iroh.sh upgrade-cumulative.sh schoolboy.desktop schoolboy.png >> SHA256SUMS)
-          tar -C release -czf schoolboy-linux-iroh-1.3.0-r3.tar.gz .
-          sha256sum schoolboy-linux-iroh-1.3.0-r3.tar.gz > LINUX-SHA256SUMS
+          tar -C release -czf schoolboy-linux-iroh-1.3.0-r3b.tar.gz .
+          sha256sum schoolboy-linux-iroh-1.3.0-r3b.tar.gz > LINUX-SHA256SUMS
       - name: Publish cumulative candidate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create schoolboy-linux-iroh-1.3.0-r3 schoolboy-linux-iroh-1.3.0-r3.tar.gz LINUX-SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Schoolboy Linux Iroh 1.3.0 r3" --notes "Cumulative candidate. Mock Pi lifecycle CI; real Pi and Android acceptance required."
+          gh release create schoolboy-linux-iroh-1.3.0-r3b schoolboy-linux-iroh-1.3.0-r3b.tar.gz LINUX-SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Schoolboy Linux Iroh 1.3.0 r3b" --notes "Cumulative candidate. Mock Pi lifecycle CI; real Pi and Android acceptance required."
