@@ -50,6 +50,15 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   }
 
   @override
+  void didUpdateWidget(ScrollTerminal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.terminal == _terminal) return;
+    oldWidget.terminal.removeListener(_scheduleRefresh);
+    _terminal.addListener(_scheduleRefresh);
+    _scheduleRefresh();
+  }
+
+  @override
   void dispose() {
     _terminal.removeListener(_scheduleRefresh);
     _autoScroll?.cancel();

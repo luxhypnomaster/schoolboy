@@ -16,6 +16,17 @@ val updateDefines: Map<String, String> = (project.findProperty("dart-defines") a
 val updateScanner = updateDefines["UPDATE_SCANNER"] ?: "fdroid"
 require(updateScanner in setOf("fdroid", "mlkit")) { "Invalid UPDATE_SCANNER" }
 val updatePackaging = if (project.findProperty("split-per-abi") == "true") "split" else "universal"
+val scrollAbis = (project.findProperty("target-platform") as? String)
+    ?.split(",")
+    ?.map {
+        when (it) {
+            "android-arm" -> "armeabi-v7a"
+            "android-arm64" -> "arm64-v8a"
+            "android-x64" -> "x86_64"
+            else -> error("Unsupported Flutter target: $it")
+        }
+    }
+
 
 android {
     namespace = "com.github.futpib.iroh_ssh_app"
@@ -39,6 +50,9 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "io.github.luxhypnomaster.scroll"
+        if (project.findProperty("split-per-abi") != "true") {
+            ndk.abiFilters.addAll(scrollAbis ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64"))
+        }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

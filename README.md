@@ -31,6 +31,7 @@
 Требуются Flutter **3.47.5**, JDK **25**, Rust **1.100.1** с целью `aarch64-linux-android`, Android SDK **36**, Build Tools **36.0.0** и NDK **28.2.13676358**. Gradle Wrapper закреплён на **9.1.0**. Для сборки необходим доступ к Flutter Pub, crates.io, GitHub и Android Maven.
 
 ```sh
+rustup toolchain install 1.100.1 --profile minimal
 rustup target add aarch64-linux-android --toolchain 1.100.1
 sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
 # Установите SCROLL_KEYSTORE_PATH и SCROLL_KEYSTORE_PASSWORD из закрытого хранилища.

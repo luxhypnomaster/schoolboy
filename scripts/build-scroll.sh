@@ -20,6 +20,7 @@ esac
 [[ "$version_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]
 [[ "$version_code" =~ ^[1-9][0-9]*$ ]]
 
+export CARGOKIT_RUST_TOOLCHAIN=1.100.1
 flutter pub get --enforce-lockfile
 flutter build apk --no-pub --target-platform "$platform" \
   --build-name "$version_name" --build-number "$version_code"

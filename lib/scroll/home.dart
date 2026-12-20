@@ -312,7 +312,7 @@ class _ScrollHomeState extends State<ScrollHome> {
     }
     if (switchProfile) {
       _viewport.currentState?.clearSelection();
-      if (_prefs.target != null && _prefs.target != session.displayName) {
+      if (old != null || _prefs.target != null) {
         _draft.clear();
         _report = null;
         _fragments = null;
