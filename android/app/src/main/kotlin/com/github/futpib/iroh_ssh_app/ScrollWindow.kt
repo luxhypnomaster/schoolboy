@@ -1,6 +1,9 @@
 package com.github.futpib.iroh_ssh_app
 
 import android.graphics.PixelFormat
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.view.TextureView
 import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
@@ -66,12 +69,16 @@ internal class ScrollWindow(private val activity: MainActivity) {
         val current = view
         if (current != null) {
             manager.updateViewLayout(current, params)
+            if (edgeAnchor) activity.moveTaskToBack(true)
             return
         }
 
         val flutter = activity.findViewById<View>(FlutterFragment.FLUTTER_VIEW_ID)
             ?: error("Экран Свитка ещё не готов.")
         val container = flutter.parent as? ViewGroup ?: error("Экран Свитка недоступен.")
+        activity.window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        flutter.setBackgroundColor(Color.TRANSPARENT)
+        makeTextureTransparent(flutter)
         index = container.indexOfChild(flutter)
         oldLayout = flutter.layoutParams
         container.removeView(flutter)
@@ -85,6 +92,13 @@ internal class ScrollWindow(private val activity: MainActivity) {
         parent = container
         layout = params
         activity.moveTaskToBack(true)
+    }
+
+    private fun makeTextureTransparent(root: View) {
+        if (root is TextureView) root.isOpaque = false
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) makeTextureTransparent(root.getChildAt(i))
+        }
     }
 
     fun focus(focused: Boolean) {
