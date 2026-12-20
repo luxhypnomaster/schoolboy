@@ -66,9 +66,9 @@ internal class ScrollWindow(private val activity: MainActivity) {
         }
         val strip = (72 * metrics.density).toInt()
         params.width = maxOf(1, (screenWidth * width.coerceIn(.02, 1.0)).toInt())
-        params.height = if (edgeAnchor) strip else maxOf(strip, (screenHeight * height).toInt())
+        params.height = if (edgeAnchor) strip.coerceAtMost(screenHeight.coerceAtLeast(1)) else maxOf(strip, (screenHeight * height.coerceIn(0.0, 1.0)).toInt()).coerceAtMost(screenHeight.coerceAtLeast(1))
         params.x = insetRight
-        params.y = insetTop + if (edgeAnchor) ((screenHeight - strip) * edgeY).toInt() else 0
+        params.y = insetTop + if (edgeAnchor) ((screenHeight - strip).coerceAtLeast(0) * edgeY.coerceIn(0.0, 1.0)).toInt() else 0
         val current = view
         if (current != null) {
             manager.updateViewLayout(current, params)
