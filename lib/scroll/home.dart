@@ -505,6 +505,21 @@ class _ScrollHomeState extends State<ScrollHome> {
                       update(() => _prefs.clipBytes = value.round() * 1024),
                 ),
               ),
+              ListTile(
+                title: Text('Размер шрифта — ${_prefs.fontSize.toStringAsFixed(0)}'),
+                subtitle: Slider(
+                  value: _prefs.fontSize,
+                  min: 8,
+                  max: 28,
+                  divisions: 20,
+                  onChanged: (value) => update(() => _prefs.fontSize = value),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.refresh),
+                title: const Text('Применить масштаб'),
+                onTap: () => Navigator.pop(context, 'applyFont'),
+              ),
               SwitchListTile(
                 title: const Text('Плавающий режим'),
                 value: _prefs.floating,
@@ -524,6 +539,7 @@ class _ScrollHomeState extends State<ScrollHome> {
     _save();
     setState(() {});
     if (action == 'connections') await _connections();
+    if (action == 'applyFont') _live();
     if (_prefs.floating &&
         action != 'close' &&
         (wasFloating || action != 'connections')) {
