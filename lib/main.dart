@@ -25,8 +25,10 @@ Future<void> main() async {
 @pragma('vm:entry-point')
 Future<void> overlayMain() async {
   WidgetsFlutterBinding.ensureInitialized();
-  FlutterForegroundTask.initCommunicationPort();
-  runApp(const IrohSshApp(overlay: true));
+  runApp(const MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: ScrollHome(existing: [], overlay: true),
+  ));
 }
 
 class IrohSshApp extends StatefulWidget {
