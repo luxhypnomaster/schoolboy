@@ -93,7 +93,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: scroll-arm64
-          path: build/scroll-release/
+          path: build/scroll-release/*.apk
+          if-no-files-found: error
+      - if: '!inputs.baseline'
+        uses: actions/upload-artifact@v4
+        with:
+          name: scroll-arm64-verification
+          path: |
+            build/scroll-release/*
+            !build/scroll-release/*.apk
           if-no-files-found: error
 
 
@@ -129,6 +137,15 @@ jobs:
           path: release
           github-token: ${{ github.token }}
           run-id: ${{ inputs.publish_run || github.run_id }}
+      - name: Download verification reports (legacy runs may bundle them with APK)
+        id: verification
+        continue-on-error: ${{ inputs.publish_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: scroll-arm64-verification
+          path: release
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.publish_run || github.run_id }}
       - if: inputs.r2
         uses: actions/download-artifact@v4
         with:
@@ -160,8 +177,7 @@ jobs:
             echo "[Подключение и обновление](https://github.com/$GITHUB_REPOSITORY/blob/$source_commit/README.md)"
             echo "[Протокол испытаний](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/acceptance.md)"
           } > release-notes.md
-          assets=("release/$apk" release/SHA256SUMS release/certificate.txt
-            release/package.txt release/source-commit.txt)
+          assets=("release/$apk")
           if [[ "$R2" == true ]]; then
             (cd release && sha256sum --strict -c LINUX-SHA256SUMS)
             assets+=("release/schoolboy-linux-$VERSION_NAME-x86_64.tar.gz" release/LINUX-SHA256SUMS)
