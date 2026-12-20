@@ -79,6 +79,12 @@ class TerminalTabState extends State<TerminalTab>
 
   // --- IPC mode (Android) ---
   void Function(Object)? _serviceDataCallback;
+  final String _uiOwner = '${DateTime.now().microsecondsSinceEpoch}-${identityHashCode(Object())}';
+  void _sendOwned(ServiceCommand command) {
+    FlutterForegroundTask.sendDataToTask(jsonEncode({
+      ...command.toJson(), 'uiOwner': _uiOwner,
+    }));
+  }
   String? _lastHostKeyRequest;
   Completer<String>? _ipcAuthCompleter;
   StringBuffer _ipcAuthBuffer = StringBuffer();
@@ -95,9 +101,9 @@ class TerminalTabState extends State<TerminalTab>
     final result = Completer<String>();
     _historyWaiting = result;
     _historyBytes = BytesBuilder(copy: false);
-    FlutterForegroundTask.sendDataToTask(HistoryCommand(
+    _sendOwned(HistoryCommand(
       widget.session.sessionId, ++_historyRequest,
-    ).encode());
+    ));
     try {
       return await result.future.timeout(const Duration(seconds: 20));
     } finally {
@@ -208,10 +214,10 @@ class TerminalTabState extends State<TerminalTab>
     _ipcStdoutController = StreamController<Uint8List>();
     _ipcStdinController = StreamController<List<int>>();
     _ipcStdinController!.stream.listen((data) {
-      FlutterForegroundTask.sendDataToTask(InputCommand(
+      _sendOwned(InputCommand(
         sessionId: widget.session.sessionId,
         dataBase64: base64Encode(data),
-      ).encode());
+      ));
     });
 
     _zmodemMux = ZModemMux(
@@ -223,17 +229,15 @@ class TerminalTabState extends State<TerminalTab>
 
     _terminal.onOutput = _handleIpcTerminalInput;
     _terminal.onResize = (width, height, pixelWidth, pixelHeight) {
-      FlutterForegroundTask.sendDataToTask(ResizeCommand(
+      _sendOwned(ResizeCommand(
         sessionId: widget.session.sessionId,
         width: width,
         height: height,
-      ).encode());
+      ));
     };
 
     // Request replay + live output
-    FlutterForegroundTask.sendDataToTask(
-      AttachCommand(sessionId: widget.session.sessionId).encode(),
-    );
+    _sendOwned(AttachCommand(sessionId: widget.session.sessionId));
 
     setState(() => _connected = true);
   }
@@ -359,9 +363,7 @@ class TerminalTabState extends State<TerminalTab>
       FlutterForegroundTask.removeTaskDataCallback(_serviceDataCallback!);
       _serviceDataCallback = null;
     }
-    FlutterForegroundTask.sendDataToTask(
-      DetachCommand(sessionId: widget.session.sessionId).encode(),
-    );
+    _sendOwned(DetachCommand(sessionId: widget.session.sessionId));
   }
 
   // =========================================================================
@@ -713,9 +715,7 @@ class TerminalTabState extends State<TerminalTab>
         _serviceDataCallback = null;
       }
       // Send detach so the service knows we're not listening
-      FlutterForegroundTask.sendDataToTask(
-        DetachCommand(sessionId: widget.session.sessionId).encode(),
-      );
+      _sendOwned(DetachCommand(sessionId: widget.session.sessionId));
     } else {
       _stderrFlushTimer?.cancel();
       _pty?.kill();
