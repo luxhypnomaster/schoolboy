@@ -47,26 +47,40 @@ agent_status() {
 
 agent_lifecycle() {
   local action=$1 config="$HOME/.cache/schoolboy" start pi
+  local fresh_dir=""
   install -d -m 700 "$config"
   exec 9>"$config/schoolboy-start.lock"
   flock -w 100 9 || { printf 'Не удалось получить блокировку запуска.\n' >&2; return 1; }
+  if [[ $action == restart ]]; then
+    pi="$HOME/.pi/agent/bin/pi"
+    [[ -x "$pi" ]] || { printf 'Pi не найден: %s\n' "$pi" >&2; return 1; }
+    local help
+    help=$(timeout 15s "$pi" --help) || return 1
+    [[ $help == *--session-dir* ]] || { printf 'Pi не поддерживает отдельный каталог истории.\n' >&2; return 1; }
+    install -d -m 700 "$HOME/.pi/agent/schoolboy-history"
+    fresh_dir=$(mktemp -d "$HOME/.pi/agent/schoolboy-history/session.XXXXXXXX") || return 1
+  fi
   if [[ $action == stop || $action == restart ]]; then
     if tmux has-session -t "=$session" 2>/dev/null; then
       tmux kill-session -t "=$session" || return 1
     fi
   fi
   if [[ $action != stop ]] && ! tmux has-session -t "=$session" 2>/dev/null; then
+    if [[ $action != restart ]]; then
     for start in "${SCHOOLBOY_START_SCRIPT:-$HOME/schoolboy-start.sh}" \
       "$HOME/bin/schoolboy-start.sh" "$HOME/.local/bin/schoolboy-start.sh"; do
       if [[ -f "$start" && -O "$start" ]]; then
-        timeout 90s bash "$start" || printf 'Внешний скрипт запуска завершился с ошибкой.\n' >&2
+        timeout 90s bash "$start" 9>&- || printf 'Внешний скрипт запуска завершился с ошибкой.\n' >&2
         break
       fi
     done
+    fi
     if ! tmux has-session -t "=$session" 2>/dev/null; then
       pi="$HOME/.pi/agent/bin/pi"
       [[ -x "$pi" ]] || { printf 'Pi не найден: %s\n' "$pi" >&2; return 1; }
-      tmux new-session -d -s "$session" -c "$HOME" "$pi" --provider ollama --model schoolboy96:latest 9>&- || return 1
+      local -a args=(--provider ollama --model schoolboy96:latest)
+      if [[ -n $fresh_dir ]]; then args+=(--session-dir "$fresh_dir"); fi
+      tmux new-session -d -s "$session" -c "$HOME" "$pi" "${args[@]}" 9>&- || return 1
       sleep 1
     fi
     tmux has-session -t "=$session" 2>/dev/null || { printf 'Pi завершился при запуске.\n' >&2; return 1; }
@@ -144,7 +158,7 @@ start_existing() {
 
 print_status
 while true; do
-  printf '\n1. Открыть терминал Школьника\n2. QR-код сопряжения\n3. Диагностика подключения\n4. Перезапустить Школьника\n5. Остановить Школьника\n0. Выход\n> '
+  printf '\n1. Открыть терминал Школьника\n2. QR-код сопряжения\n3. Диагностика подключения\n4. Перезапуск (обнуление контекста)\n5. Остановить Школьника\n0. Выход\n> '
   read -r selection || break
   case "$selection" in
     1)
@@ -166,7 +180,7 @@ while true; do
       as_schoolboy "$pair" --diagnose || true
       ;;
     4|5)
-      read -r -p "Прервать текущую работу агента? [y/N] " confirm || continue
+      read -r -p "Прервать текущую работу агента? История останется на диске. [y/N] " confirm || continue
       case "$confirm" in
         y|Y|д|Д)
           if [[ $selection == 4 ]]; then
