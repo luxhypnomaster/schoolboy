@@ -22,9 +22,10 @@ class ScrollAndroid {
     final h = edgeAnchor ? 72 : (screen.y * height).round();
     final y = edgeAnchor ? ((screen.y - h) * edgeY).round() : 0;
     if (await FlutterOverlayWindow.isActive()) {
-      await FlutterOverlayWindow.updateOverlay(
+      final updated = await FlutterOverlayWindow.updateOverlay(
         x: 0, y: y, width: w, height: h, enableDrag: false,
       );
+      if (updated != true) throw PlatformException(code: 'overlay_resize_failed');
     } else {
       await FlutterOverlayWindow.showOverlay(
         width: w, height: h, alignment: OverlayAlignment.topRight,
@@ -39,13 +40,16 @@ class ScrollAndroid {
   }
 
   static Future<void> hide() async {
-    await FlutterOverlayWindow.closeOverlay();
+    if (await FlutterOverlayWindow.isActive() && await FlutterOverlayWindow.closeOverlay() != true) {
+      throw PlatformException(code: 'overlay_close_failed');
+    }
   }
 
   static Future<void> focus(bool focused) async {
-    await FlutterOverlayWindow.updateFlag(
+    final updated = await FlutterOverlayWindow.updateFlag(
       focused ? OverlayFlag.focusPointer : OverlayFlag.defaultFlag,
     );
+    if (updated != true) throw PlatformException(code: 'overlay_focus_failed');
   }
 
   static Future<File?> importFile() async {
