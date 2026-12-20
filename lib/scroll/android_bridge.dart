@@ -34,6 +34,10 @@ class ScrollAndroid {
     }
   }
 
+  static Future<void> background() async {
+    await _channel.invokeMethod<bool>('background');
+  }
+
   static Future<void> hide() async {
     await FlutterOverlayWindow.closeOverlay();
   }
