@@ -8,6 +8,86 @@ on:
         type: boolean
         default: false
       publish:
+        description: Publish verified Scroll APK to GitHub Releases
+        type: boolean
+        default: false
+      version_name:
+        description: Scroll version name
+        type: string
+        default: '0.1.0'
+      version_code:
+        description: Scroll Android version code
+        type: number
+        default: 2
+      publish_run:
+        description: Reuse the verified APK from an existing workflow run
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scroll-apk-${{ inputs.publish_run != '' && 'recover-publication' || (inputs.baseline && 'baseline' || 'scroll') }}
+
+jobs:
+  build:
+    if: inputs.publish_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.baseline && '0b918988b2cc3274477c717972f0db421a570078' || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-linux-android
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - if: inputs.baseline
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build apk --target-platform android-arm64
+      - if: inputs.baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-arm64
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+      - if: '!inputs.baseline'
+        name: Build and verify signed APK
+        env:
+          SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
+          SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          umask 077
+          export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
+          trap 'rm "$SCROLL_KEYSTORE_PATH"' EXIT
+          test -n "$SCROLL_KEYSTORE" && test -n "$SCROLL_KEYSTORE_PASSWORD"
+          printf '%s' "$SCROLL_KEYSTORE" | base64 --decode > "$SCROLL_KEYSTORE_PATH"
+          unset SCROLL_KEYSTORE
+          scripts/build-scroll.sh "$VERSION_NAME" "$VERSION_CODE"
+      - if: '!inputs.baseline'
+        uses: actions/upload-artifact@v4
+        with:
+          name: scroll-arm64
+          path: build/scroll-release/
+          if-no-files-found: error
+
+
+  publish:
     if: >-
       always() && inputs.publish && !inputs.baseline && github.ref == 'refs/heads/main'
       && (inputs.publish_run != '' || (needs.build.result == 'success' && needs.compatibility.result == 'success'))
@@ -51,9 +131,9 @@ on:
           {
             echo "Свиток $VERSION_NAME для Android arm64-v8a. versionCode $VERSION_CODE."
             echo
-            echo "Коммит сборки `$source_commit`."
-            echo "SHA-256 APK `$(cut -d' ' -f1 release/SHA256SUMS)`."
-            echo "SHA-256 сертификата `$(cat docs/signing-certificate.sha256)`."
+            printf 'Коммит сборки `%s`.\n' "$source_commit"
+            printf 'SHA-256 APK `%s`.\n' "$(cut -d' ' -f1 release/SHA256SUMS)"
+            printf 'SHA-256 сертификата `%s`.\n' "$(cat docs/signing-certificate.sha256)"
             echo
             echo "[Подключение и обновление](https://github.com/$GITHUB_REPOSITORY/blob/$source_commit/README.md)"
             echo "[Протокол испытаний](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/acceptance.md)"
