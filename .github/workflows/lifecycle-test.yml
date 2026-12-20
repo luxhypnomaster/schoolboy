@@ -1,0 +1,45 @@
+name: Schoolboy lifecycle
+on:
+  push:
+    branches: [feat/iroh-lifecycle-cumulative]
+  workflow_dispatch:
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          bash -n linux/schoolboy/schoolboy linux/schoolboy/upgrade-iroh.sh
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          sudo useradd -m -s /bin/bash schoolboy
+          sudo install -m 755 linux/schoolboy/schoolboy /usr/local/bin/schoolboy
+          sudo -u schoolboy -H bash -s <<'TEST'
+          set -eux
+          mkdir -p ~/.pi/agent/bin
+          cat > ~/.pi/agent/bin/pi <<'PI'
+          #!/bin/bash
+          if [[ ${1:-} == --help ]]; then echo --session-dir; exit 0; fi
+          printf '%s\n' "$@" > "$HOME/last-args"
+          exec sleep 600
+          PI
+          chmod +x ~/.pi/agent/bin/pi
+          schoolboy start
+          tmux has-session -t '=schoolboy'
+          first=$(tmux list-panes -t schoolboy -F '#{pane_pid}')
+          test -n "$first"
+          schoolboy start
+          test "$first" = "$(tmux list-panes -t schoolboy -F '#{pane_pid}')"
+          mkdir -p ~/.pi/agent/sessions
+          echo old > ~/.pi/agent/sessions/history
+          schoolboy restart
+          test "$first" != "$(tmux list-panes -t schoolboy -F '#{pane_pid}')"
+          grep -Fx -- --session-dir ~/last-args
+          test "$(cat ~/.pi/agent/sessions/history)" = old
+          test "$(tmux list-sessions -F '#{session_name}')" = schoolboy
+          schoolboy stop
+          ! tmux has-session -t '=schoolboy'
+          schoolboy start
+          tmux has-session -t '=schoolboy'
+          schoolboy stop
+          TEST
