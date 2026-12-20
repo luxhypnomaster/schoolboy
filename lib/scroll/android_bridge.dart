@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:ui' as ui;
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
@@ -17,10 +19,16 @@ class ScrollAndroid {
     required double edgeY,
     required bool edgeAnchor,
   }) async {
-    final screen = await FlutterOverlayWindow.getScreenSize();
-    final w = edgeAnchor ? 24 : (screen.x * width).round();
-    final h = edgeAnchor ? 72 : (screen.y * height).round();
-    final y = edgeAnchor ? ((screen.y * edgeY.clamp(.75, .98) - h / 2).clamp(screen.y * .75, screen.y - h)).round() : 0;
+    final display = ui.PlatformDispatcher.instance.views.first.display;
+    final sw = display.size.width / display.devicePixelRatio;
+    final sh = display.size.height / display.devicePixelRatio;
+    if (!sw.isFinite || !sh.isFinite || sw < 24 || sh < 72) {
+      throw PlatformException(code: 'invalid_display_size', message: '$sw x $sh');
+    }
+    final w = edgeAnchor ? 24 : (sw * width).round().clamp(1, sw.floor());
+    final h = edgeAnchor ? 72 : (sh * height).round().clamp(1, sh.floor());
+    final maxY = sh - h;
+    final y = edgeAnchor ? (sh * edgeY.clamp(.75, .98) - h / 2).clamp(math.min(sh * .75, maxY), maxY).round() : 0;
     if (await FlutterOverlayWindow.isActive()) {
       final updated = await FlutterOverlayWindow.updateOverlay(
         x: 0, y: y, width: w, height: h, enableDrag: false,
