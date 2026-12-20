@@ -80,6 +80,23 @@ jobs:
           sleep 5
           sudo systemctl is-active schoolboy-test-iroh.service
           sudo bash linux/schoolboy/upgrade-iroh.sh "$PWD/release" schoolboy-test-iroh.service
+          old=/home/schoolboy/.local/bin/iroh-ssh
+          keys=/home/schoolboy/.config/iroh-ssh
+          before=$(sudo sha256sum "$old" "$keys/irohssh_ed25519" "$keys/irohssh_ed25519.pub")
+          cp -a release failure
+          mv failure/iroh-ssh failure/real-iroh
+          cat > failure/iroh-ssh <<EOF
+          #!/bin/bash
+          if [[ \$1 == server ]]; then
+            printf broken > "$keys/irohssh_ed25519"
+            exit 42
+          fi
+          exec "$PWD/failure/real-iroh" "\$@"
+          EOF
+          chmod +x failure/iroh-ssh failure/real-iroh
+          (cd failure && sed -i "/  iroh-ssh$/d" SHA256SUMS && sha256sum iroh-ssh >> SHA256SUMS)
+          if sudo bash linux/schoolboy/upgrade-iroh.sh "$PWD/failure" schoolboy-test-iroh.service; then exit 1; fi
+          test "$before" = "$(sudo sha256sum "$old" "$keys/irohssh_ed25519" "$keys/irohssh_ed25519.pub")"
           sudo systemctl is-active schoolboy-test-iroh.service
   publish:
     needs: [lifecycle, integration]
