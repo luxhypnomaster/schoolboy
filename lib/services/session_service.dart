@@ -19,6 +19,7 @@ void startCallback() {
 class SshSessionService extends TaskHandler {
   final Map<String, BackgroundSession> _sessions = {};
   int _sessionCounter = 0;
+  final _pendingStarts = <String>{};
 
   /// Per-transfer progress notifications, driven from this (service) isolate.
   /// A Cancel tap routes here and is dispatched to the owning session. Created
@@ -66,6 +67,8 @@ class SshSessionService extends TaskHandler {
         _handleInput(command);
       case ResizeCommand():
         _handleResize(command);
+      case HistoryCommand():
+        _sessions[command.sessionId]?.sendHistory(command.request);
       case AttachCommand():
         _handleAttach(command);
       case DetachCommand():
@@ -136,6 +139,7 @@ class SshSessionService extends TaskHandler {
       kind: command.kind,
       keysOnly: command.keysOnly,
       tmuxSession: command.tmuxSession,
+      hostKey: command.hostKey,
       endpointId: command.endpointId,
       relayUrls: command.relayUrls,
       extraRelayUrls: command.extraRelayUrls,
@@ -164,6 +168,7 @@ class SshSessionService extends TaskHandler {
       kind: command.kind,
       keysOnly: command.keysOnly,
       tmuxSession: command.tmuxSession,
+      hostKey: command.hostKey,
       sshHost: command.host,
       sshPort: command.sshPort ?? 22,
     );
@@ -189,7 +194,7 @@ class SshSessionService extends TaskHandler {
     session.onSendToUi = _sendToUi;
     session.onSessionEnded = () => _removeSession(sessionId);
     session.notifications = _notifications;
-    session.uiAttached = true;
+    session.uiAttached = !command.keysOnly;
     _sessions[sessionId] = session;
 
     _sendToUi(ConnectedEvent(
@@ -205,8 +210,11 @@ class SshSessionService extends TaskHandler {
 
     _updateNotification();
 
-    // Start connection asynchronously
-    session.connect();
+    if (command.keysOnly) {
+      _pendingStarts.add(sessionId);
+    } else {
+      session.connect();
+    }
   }
 
   Future<void> _handleReconnect(ReconnectCommand command) async {
@@ -257,8 +265,7 @@ class SshSessionService extends TaskHandler {
   void _handleAttach(AttachCommand command) {
     final session = _sessions[command.sessionId];
     if (session == null) return;
-    session.onAttach();
-
+    // The attach response precedes every live frame and the ready event.
     // Send replay data
     final replayData = session.replayBuffer.read();
     if (replayData.isNotEmpty) {
@@ -267,6 +274,8 @@ class SshSessionService extends TaskHandler {
         dataBase64: base64Encode(replayData),
       ).encode());
     }
+    session.onAttach();
+    if (_pendingStarts.remove(command.sessionId)) session.connect();
   }
 
   void _handleDetach(DetachCommand command) {
@@ -313,6 +322,7 @@ class SshSessionService extends TaskHandler {
   }
 
   void _removeSession(String sessionId) {
+    _pendingStarts.remove(sessionId);
     final removed = _sessions.remove(sessionId);
     _updateNotification();
     if (_sessions.isEmpty && removed?.keysOnly != true) {

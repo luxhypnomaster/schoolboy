@@ -84,6 +84,27 @@ class TerminalTabState extends State<TerminalTab>
   StringBuffer _ipcAuthBuffer = StringBuffer();
   bool _ipcAuthEcho = true;
   bool _replayReceived = false;
+  int _historyRequest = 0;
+  Completer<String>? _historyWaiting;
+  BytesBuilder? _historyBytes;
+
+  Future<String> captureHistory() async {
+    if (!_isAndroid || !_shellReady || _historyWaiting != null) {
+      throw StateError('История tmux недоступна.');
+    }
+    final result = Completer<String>();
+    _historyWaiting = result;
+    _historyBytes = BytesBuilder(copy: false);
+    FlutterForegroundTask.sendDataToTask(HistoryCommand(
+      widget.session.sessionId, ++_historyRequest,
+    ).encode());
+    try {
+      return await result.future.timeout(const Duration(seconds: 20));
+    } finally {
+      _historyWaiting = null;
+      _historyBytes = null;
+    }
+  }
 
   // --- Direct mode (non-Android) ---
   SSHClient? _client;
@@ -229,7 +250,18 @@ class TerminalTabState extends State<TerminalTab>
           if (!_replayReceived) {
             _replayReceived = true;
             final bytes = base64Decode(event.dataBase64);
-            _terminal.write(utf8.decode(bytes, allowMalformed: true));
+            _ipcStdoutController?.add(Uint8List.fromList(bytes));
+          }
+        case HistoryChunkEvent() when event.sessionId == widget.session.sessionId &&
+            event.request == _historyRequest && _historyWaiting?.isCompleted == false:
+          final bytes = _historyBytes!;
+          if (event.data.isNotEmpty) bytes.add(base64Decode(event.data));
+          if (event.done) {
+            if (event.error) {
+              _historyWaiting!.completeError(StateError('Ошибка чтения истории tmux.'));
+            } else {
+              _historyWaiting!.complete(utf8.decode(bytes.takeBytes(), allowMalformed: true));
+            }
           }
         case HostKeyRequestEvent()
             when event.sessionId == widget.session.sessionId:

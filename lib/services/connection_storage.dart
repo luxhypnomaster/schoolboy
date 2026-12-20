@@ -12,6 +12,9 @@ class SavedConnection {
   final bool useDefaultRelays;
   final List<String> customRelayUrls;
   final List<String>? identityIds;
+  final String? hostKey;
+  final String? tmuxSession;
+  final int? irohPort;
 
   SavedConnection({
     required this.target,
@@ -20,6 +23,9 @@ class SavedConnection {
     this.useDefaultRelays = true,
     this.customRelayUrls = const [],
     this.identityIds,
+    this.hostKey,
+    this.tmuxSession,
+    this.irohPort,
   });
 
   String get username {
@@ -68,6 +74,9 @@ class SavedConnection {
     'overrideRelays': overrideRelays,
     'useDefaultRelays': useDefaultRelays,
     'customRelayUrls': customRelayUrls,
+    if (hostKey != null) 'hostKey': hostKey,
+    if (tmuxSession != null) 'tmuxSession': tmuxSession,
+    if (irohPort != null) 'irohPort': irohPort,
     if (identityIds != null) 'identityIds': identityIds,
   };
 
@@ -85,6 +94,9 @@ class SavedConnection {
         customRelayUrls:
             (json['customRelayUrls'] as List?)?.cast<String>() ?? [],
         identityIds: (json['identityIds'] as List?)?.cast<String>(),
+        hostKey: json['hostKey'] as String?,
+        tmuxSession: json['tmuxSession'] as String?,
+        irohPort: json['irohPort'] as int?,
       );
     }
     // Backwards compat: migrate old relayUrls/extraRelayUrls

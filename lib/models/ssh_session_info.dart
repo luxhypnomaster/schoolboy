@@ -1,5 +1,6 @@
 import 'package:iroh_ssh_app/models/connection_type.dart';
 import 'package:iroh_ssh_app/models/tab_kind.dart';
+import '../services/connection_storage.dart';
 
 class SshSessionInfo {
   final String sessionId;
@@ -10,6 +11,7 @@ class SshSessionInfo {
   final String displayName;
   final ConnectionType connectionType;
   final TabKind kind;
+  final SavedConnection? pendingProfile;
 
   const SshSessionInfo({
     required this.sessionId,
@@ -20,6 +22,7 @@ class SshSessionInfo {
     required this.displayName,
     this.connectionType = ConnectionType.iroh,
     this.kind = TabKind.terminal,
+    this.pendingProfile,
   });
 
   Map<String, dynamic> toJson() => {

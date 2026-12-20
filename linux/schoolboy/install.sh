@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $EUID == 0 ]] || { printf 'Запустите установку через sudo.\n' >&2; exit 1; }
+cd "$(dirname "$0")"
+case "$(uname -m)" in
+  x86_64) ;;
+  *) printf 'Комплект собран для Xubuntu x86_64.\n' >&2; exit 1 ;;
+esac
+
+missing=()
+for command in python3 qrencode tmux ssh-keyscan curl flock; do
+  command -v "$command" >/dev/null || missing+=("$command")
+done
+if (("${#missing[@]}")); then
+  printf 'В существующей системе отсутствуют команды: %s\n' "${missing[*]}" >&2
+  exit 1
+fi
+test -x ./schoolboy-pair-wire
+getent passwd schoolboy >/dev/null
+
+install -d -m 755 /usr/local/libexec/schoolboy /usr/local/bin \
+  /usr/local/share/applications /usr/local/share/icons/hicolor/512x512/apps
+install -m 755 schoolboy-pair schoolboy-pair-wire /usr/local/libexec/schoolboy/
+install -m 755 schoolboy /usr/local/bin/schoolboy
+ln -sfn /usr/local/libexec/schoolboy/schoolboy-pair /usr/local/bin/schoolboy-pair
+install -m 644 schoolboy.desktop /usr/local/share/applications/schoolboy.desktop
+install -m 644 schoolboy.png /usr/local/share/icons/hicolor/512x512/apps/schoolboy.png
+printf 'Комплект установлен. Откройте «Школьник» в меню Xfce.\n'

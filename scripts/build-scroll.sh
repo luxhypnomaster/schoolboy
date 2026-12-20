@@ -22,7 +22,7 @@ esac
 
 export CARGOKIT_RUST_TOOLCHAIN=1.100.1
 flutter pub get --enforce-lockfile
-flutter build apk --target-platform "$platform" \
+flutter build apk --dart-define=UPDATE_SCANNER=mlkit --target-platform "$platform" \
   --build-name "$version_name" --build-number "$version_code"
 git diff --exit-code -- pubspec.lock rust/Cargo.lock
 

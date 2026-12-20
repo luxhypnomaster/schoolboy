@@ -72,6 +72,7 @@ class BackgroundSession {
   final KnownHosts knownHosts;
   final bool keysOnly;
   final String? tmuxSession;
+  final String? hostKey;
   int _width = 80;
   int _height = 24;
   Completer<bool>? _hostKeyCompleter;
@@ -143,6 +144,7 @@ class BackgroundSession {
     this.endpointId,
     this.keysOnly = false,
     this.tmuxSession,
+    this.hostKey,
     this.relayUrls = const [],
     this.extraRelayUrls = const [],
     this.sshHost,
@@ -230,7 +232,7 @@ class BackgroundSession {
         final pty = SSHPtyConfig(width: _width, height: _height);
         final session = tmux == null
             ? await client.shell(pty: pty)
-            : await client.execute("exec tmux attach-session -t '=$tmux'", pty: pty);
+            : await client.execute("exec tmux attach-session -f ignore-size -t '=$tmux'", pty: pty);
         if (generation != _connectionGeneration) {
           session.close();
           return;
@@ -280,6 +282,11 @@ class BackgroundSession {
 
   @visibleForTesting
   Future<bool> verifyHostKey(String type, List<int> fingerprint) async {
+    final pin = hostKey;
+    if (pin != null && (type != 'ssh-ed25519' || utf8.decode(fingerprint) != pin)) {
+      _sendError('Ключ SSH-хоста не совпадает с QR Школьника.');
+      return false;
+    }
     final generation = _connectionGeneration;
     final accepted = await knownHosts.verify(
       host: sshHost ?? "iroh-${endpointId!}",
@@ -291,6 +298,7 @@ class BackgroundSession {
             state == SessionState.disconnected) {
           return false;
         }
+        if (pin != null) return true;
         final completer = Completer<bool>();
         _hostKeyCompleter = completer;
         _hostKeyRequest = HostKeyRequestEvent(
@@ -802,6 +810,51 @@ class BackgroundSession {
       _pty?.write(data);
     } else {
       _session?.write(data);
+    }
+  }
+
+  bool _capturingHistory = false;
+
+  /// A separate read-only SSH channel captures logical lines from the active
+  /// tmux pane without entering copy-mode or writing to either terminal.
+  Future<void> sendHistory(int request) async {
+    void send({String data = '', bool done = false, bool error = false}) {
+      if (uiAttached) {
+        onSendToUi?.call(HistoryChunkEvent(
+          sessionId, request, data: data, done: done, error: error,
+        ).encode());
+      }
+    }
+
+    final client = _client;
+    final target = tmuxSession;
+    if (_capturingHistory || target == null || client == null ||
+        state != SessionState.connected || !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(target)) {
+      send(done: true, error: true);
+      return;
+    }
+    _capturingHistory = true;
+    SSHSession? capture;
+    try {
+      capture = await client.execute(
+        "tmux capture-pane -p -J -S -10000 -t '=$target:'",
+      ).timeout(const Duration(seconds: 5));
+      var total = 0;
+      await for (final data in capture.stdout.timeout(const Duration(seconds: 8))) {
+        total += data.length;
+        if (total > 4 * 1024 * 1024) throw const FormatException('history limit');
+        for (var start = 0; start < data.length; start += 32768) {
+          final end = (start + 32768).clamp(0, data.length);
+          send(data: base64Encode(Uint8List.sublistView(data, start, end)));
+        }
+      }
+      await capture.done.timeout(const Duration(seconds: 5));
+      send(done: true, error: capture.exitCode != 0);
+    } catch (_) {
+      send(done: true, error: true);
+    } finally {
+      capture?.close();
+      _capturingHistory = false;
     }
   }
 

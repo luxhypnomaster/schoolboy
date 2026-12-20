@@ -27,6 +27,10 @@ on:
         description: Build two x86-64 APKs and test the in-place update
         type: boolean
         default: false
+      r2:
+        description: Build and verify the SCROLL-01-R2 Linux kit with the APK
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -94,8 +98,9 @@ jobs:
   publish:
     if: >-
       always() && inputs.publish && !inputs.baseline && !inputs.update_only && github.ref == 'refs/heads/main'
-      && (inputs.publish_run != '' || (needs.build.result == 'success' && needs.compatibility.result == 'success'))
-    needs: [build, compatibility]
+      && (inputs.publish_run != '' || (needs.build.result == 'success' &&
+           ((inputs.r2 && needs.linux-kit.result == 'success') || (!inputs.r2 && needs.compatibility.result == 'success'))))
+    needs: [build, compatibility, linux-kit]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -107,20 +112,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.publish_run }}
+          R2: ${{ inputs.r2 }}
         run: |
           [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
-          gh run view "$SOURCE_RUN" --json jobs --jq '
-            [.jobs[] | select(.name == "build" or .name == "compatibility") |
-              select(.conclusion == "success")] | length
-          ' | grep -Fx 2
+          check=compatibility
+          if [[ "$R2" == true ]]; then check=linux-kit; fi
+          gh run view "$SOURCE_RUN" --json jobs | jq -e --arg check "$check" '
+            [.jobs[] | select(.name == "build" or .name == $check) |
+              select(.conclusion == "success")] | length == 2
+          '
       - uses: actions/download-artifact@v4
         with:
           name: scroll-arm64
           path: release
           github-token: ${{ github.token }}
           run-id: ${{ inputs.publish_run || github.run_id }}
+      - if: inputs.r2
+        uses: actions/download-artifact@v4
+        with:
+          name: schoolboy-linux
+          path: release
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.publish_run || github.run_id }}
       - name: Publish experimental release
         env:
+          R2: ${{ inputs.r2 }}
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ inputs.version_name }}
           VERSION_CODE: ${{ inputs.version_code }}
@@ -144,6 +160,10 @@ jobs:
           } > release-notes.md
           assets=("release/$apk" release/SHA256SUMS release/certificate.txt
             release/package.txt release/source-commit.txt)
+          if [[ "$R2" == true ]]; then
+            (cd release && sha256sum --strict -c LINUX-SHA256SUMS)
+            assets+=("release/schoolboy-linux-$VERSION_NAME-x86_64.tar.gz" release/LINUX-SHA256SUMS)
+          fi
           if gh release view "$tag" --json isDraft --jq '.isDraft' > release-draft.txt 2>/dev/null; then
             grep -Fx true release-draft.txt
             tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)
@@ -156,7 +176,7 @@ jobs:
           fi
 
   compatibility:
-    if: ${{ !inputs.baseline && !inputs.update_only && inputs.publish_run == '' }}
+    if: ${{ !inputs.r2 && !inputs.baseline && !inputs.update_only && inputs.publish_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -180,7 +200,7 @@ jobs:
             "$RUNNER_TEMP/iroh-ssh.linux" rust/target/debug/examples/scroll_compat
 
   android-update:
-    if: (inputs.publish || inputs.update_only) && !inputs.baseline && inputs.publish_run == ''
+    if: (inputs.update_only || (inputs.publish && !inputs.r2)) && !inputs.baseline && inputs.publish_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -239,3 +259,40 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -writable-system
           script: scripts/test-scroll-update.sh "$SCROLL_PROBE_A" "$SCROLL_PROBE_B"
+
+  linux-kit:
+    if: inputs.r2 && !inputs.baseline && !inputs.update_only && inputs.publish_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+      - name: Build and test temporary Iroh registration
+        run: |
+          cargo build --locked --release --manifest-path rust/Cargo.toml --features linux-pair \
+            --bin schoolboy-pair-wire --example scroll_compat
+          python3 scripts/test-schoolboy-pair.py rust/target/release/schoolboy-pair-wire \
+            rust/target/release/examples/scroll_compat
+          bash -n linux/schoolboy/schoolboy linux/schoolboy/install.sh
+      - name: Package the Xubuntu kit
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          stage="$RUNNER_TEMP/schoolboy-linux"
+          mkdir -p "$stage" build/linux-release
+          install -m 755 linux/schoolboy/schoolboy-pair linux/schoolboy/schoolboy linux/schoolboy/install.sh "$stage/"
+          install -m 755 rust/target/release/schoolboy-pair-wire "$stage/"
+          strip "$stage/schoolboy-pair-wire"
+          install -m 644 linux/schoolboy/schoolboy.desktop linux/schoolboy/schoolboy.png "$stage/"
+          install -m 644 docs/linux.md LICENSE "$stage/"
+          archive="schoolboy-linux-$VERSION_NAME-x86_64.tar.gz"
+          tar -C "$RUNNER_TEMP" -czf "build/linux-release/$archive" schoolboy-linux
+          (cd build/linux-release && sha256sum "$archive" > LINUX-SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: schoolboy-linux
+          path: build/linux-release/
+          if-no-files-found: error

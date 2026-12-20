@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+account=schoolboy
+session=schoolboy
+bindir=/usr/local/bin
+pair=/usr/local/libexec/schoolboy/schoolboy-pair
+
+as_schoolboy() {
+  if [[ $(id -un) == "$account" ]]; then
+    "$@"
+  else
+    sudo -u "$account" -H -- "$@"
+  fi
+}
+
+unit_for() {
+  local unit
+  for unit in "$@"; do
+    if [[ $(timeout 4s systemctl show "$unit" -p LoadState --value 2>/dev/null) == loaded ]]; then
+      printf '%s\n' "$unit"
+      return 0
+    fi
+  done
+  return 1
+}
+
+show_unit() {
+  local label=$1 unit=$2 state enabled
+  if [[ -z "$unit" ]]; then
+    printf '%s — unit не найден.\n' "$label"
+    return
+  fi
+  state=$(timeout 4s systemctl is-active "$unit" 2>/dev/null || true)
+  enabled=$(timeout 4s systemctl is-enabled "$unit" 2>/dev/null || true)
+  printf '%s — %s, автозапуск %s (%s).\n' "$label" "${state:-недоступно}" "${enabled:-неизвестно}" "$unit"
+}
+
+agent_status() {
+  if timeout 4s tmux has-session -t "=$session" 2>/dev/null; then
+    tmux list-panes -t "=$session:" -F 'Pi/tmux — сессия #{session_name}, активный процесс #{pane_current_command}' \
+      -f '#{pane_active}' 2>/dev/null || printf 'tmux — сессия %s существует.\n' "$session"
+  else
+    printf 'Pi/tmux — сессия %s не найдена.\n' "$session"
+  fi
+}
+
+agent_enter() {
+  if ! timeout 4s tmux has-session -t "=$session" 2>/dev/null; then
+    local config="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" start
+    if [[ ! -d "$config" || ! -O "$config" ]]; then
+      config="$HOME/.cache/schoolboy"
+      install -d -m 700 "$config"
+    fi
+    exec 9>"$config/schoolboy-start.lock"
+    flock -n 9 || { printf 'Запуск Школьника уже выполняется.\n' >&2; return 1; }
+    if ! timeout 4s tmux has-session -t "=$session" 2>/dev/null; then
+      for start in "${SCHOOLBOY_START_SCRIPT:-$HOME/schoolboy-start.sh}" \
+        "$HOME/bin/schoolboy-start.sh" "$HOME/.local/bin/schoolboy-start.sh"; do
+        if [[ -f "$start" && -O "$start" ]]; then
+          timeout 90s bash "$start"
+          break
+        fi
+      done
+      if ! timeout 4s tmux has-session -t "=$session" 2>/dev/null; then
+        printf 'Штатный запуск не создал сессию %s. Проверьте существующий schoolboy-start.sh.\n' "$session" >&2
+        return 1
+      fi
+    fi
+    flock -u 9
+    exec 9>&-
+  fi
+  if [[ -n ${TMUX:-} ]]; then
+    exec tmux switch-client -t "=$session"
+  fi
+  exec tmux attach-session -t "=$session"
+}
+
+case "${1:-}" in
+  --agent-status|--agent-enter)
+    [[ $(id -un) == "$account" ]] || { printf 'Требуется пользователь %s.\n' "$account" >&2; exit 1; }
+    if [[ $1 == --agent-status ]]; then agent_status; else agent_enter; fi
+    exit
+    ;;
+  '') ;;
+  *) printf 'Использование: schoolboy\n' >&2; exit 2 ;;
+esac
+
+ssh_unit=$(unit_for ssh.service sshd.service || true)
+iroh_unit=$(unit_for "${SCHOOLBOY_IROH_UNIT:-iroh-ssh.service}" iroh-ssh-server.service schoolboy-iroh.service || true)
+ollama_unit=$(unit_for ollama.service || true)
+pi_unit=$(unit_for schoolboy.service schoolboy-pi.service || true)
+
+print_status() {
+  show_unit Ollama "$ollama_unit"
+  if curl --noproxy '*' -fsS --connect-timeout 2 --max-time 4 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+    printf 'Ollama — локальный API отвечает.\n'
+  fi
+  show_unit SSH "$ssh_unit"
+  show_unit Iroh "$iroh_unit"
+  if [[ -n "$pi_unit" ]]; then show_unit 'Автозапуск Pi' "$pi_unit"; fi
+  if [[ $(id -un) == "$account" ]]; then
+    agent_status
+  elif sudo -n -u "$account" -H -- "$bindir/schoolboy" --agent-status 2>/dev/null; then
+    :
+  else
+    printf 'Pi/tmux — для проверки нужен штатный вход под schoolboy.\n'
+  fi
+}
+
+start_existing() {
+  local unit
+  for unit in "$@"; do
+    [[ -n "$unit" ]] || continue
+    local state
+    state=$(timeout 4s systemctl is-active "$unit" 2>/dev/null || true)
+    case "$state" in
+      active|activating) ;;
+      inactive|failed)
+        printf 'Запуск существующего unit %s.\n' "$unit"
+        timeout 35s systemctl start "$unit" ||
+          printf 'Unit %s не запущен. Проверьте штатную авторизацию и журнал.\n' "$unit" >&2
+        ;;
+    esac
+  done
+}
+
+print_status
+while true; do
+  printf '\n1. Открыть терминал Школьника\n2. QR-код сопряжения\n3. Диагностика подключения\n0. Выход\n> '
+  read -r selection || break
+  case "$selection" in
+    1)
+      start_existing "$ollama_unit" "$ssh_unit" "$iroh_unit"
+      as_schoolboy "$bindir/schoolboy" --agent-enter || true
+      ;;
+    2)
+      start_existing "$ssh_unit" "$iroh_unit"
+      as_schoolboy "$pair" || true
+      ;;
+    3)
+      print_status
+      as_schoolboy "$pair" --diagnose || true
+      ;;
+    0) break ;;
+    *) printf 'Выберите 0, 1, 2 или 3.\n' ;;
+  esac
+done

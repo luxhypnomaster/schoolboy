@@ -23,6 +23,7 @@ sealed class ServiceCommand {
       'disconnect' => DisconnectCommand.fromJson(json),
       'input' => InputCommand.fromJson(json),
       'resize' => ResizeCommand.fromJson(json),
+      'history' => HistoryCommand(json['sessionId'] as String, json['request'] as int),
       'attach' => AttachCommand.fromJson(json),
       'detach' => DetachCommand.fromJson(json),
       'list_sessions' => ListSessionsCommand(),
@@ -49,6 +50,7 @@ class ConnectCommand extends ServiceCommand {
   final String? endpointId;
   final bool keysOnly;
   final String? tmuxSession;
+  final String? hostKey;
   final String? connectRequest;
   final String username;
   final String displayName;
@@ -66,6 +68,7 @@ class ConnectCommand extends ServiceCommand {
     this.endpointId,
     this.keysOnly = false,
     this.tmuxSession,
+    this.hostKey,
     this.connectRequest,
     required this.username,
     required this.displayName,
@@ -87,6 +90,7 @@ class ConnectCommand extends ServiceCommand {
         'username': username,
         if (keysOnly) 'keysOnly': true,
         if (tmuxSession != null) 'tmuxSession': tmuxSession,
+        if (hostKey != null) 'hostKey': hostKey,
         if (connectRequest != null) 'connectRequest': connectRequest,
         'displayName': displayName,
         'keyNames': keyNames,
@@ -104,6 +108,7 @@ class ConnectCommand extends ServiceCommand {
         endpointId: json['endpointId'] as String?,
         keysOnly: json['keysOnly'] == true,
         tmuxSession: json['tmuxSession'] as String?,
+        hostKey: json['hostKey'] as String?,
         connectRequest: json['connectRequest'] as String?,
         username: json['username'] as String,
         displayName: json['displayName'] as String,
@@ -185,6 +190,18 @@ class ResizeCommand extends ServiceCommand {
         width: json['width'] as int,
         height: json['height'] as int,
       );
+}
+
+class HistoryCommand extends ServiceCommand {
+  HistoryCommand(this.sessionId, this.request);
+
+  final String sessionId;
+  final int request;
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': 'history', 'sessionId': sessionId, 'request': request,
+  };
 }
 
 class AttachCommand extends ServiceCommand {
@@ -549,6 +566,7 @@ sealed class ServiceEvent {
       'error' => ErrorEvent.fromJson(json),
       'status' => StatusEvent.fromJson(json),
       'shell_ready' => ShellReadyEvent.fromJson(json),
+      'history_chunk' => HistoryChunkEvent.fromJson(json),
       'sftp_list_result' => SftpListResultEvent.fromJson(json),
       'sftp_stat_result' => SftpStatResultEvent.fromJson(json),
       'sftp_path_result' => SftpPathResultEvent.fromJson(json),
@@ -800,6 +818,31 @@ class StatusEvent extends ServiceEvent {
         sessionId: json['sessionId'] as String,
         message: json['message'] as String,
       );
+}
+
+class HistoryChunkEvent extends ServiceEvent {
+  HistoryChunkEvent(this.sessionId, this.request, {
+    this.data = '', this.done = false, this.error = false,
+  });
+
+  final String sessionId;
+  final int request;
+  final String data;
+  final bool done;
+  final bool error;
+
+  factory HistoryChunkEvent.fromJson(Map<String, dynamic> json) => HistoryChunkEvent(
+    json['sessionId'] as String, json['request'] as int,
+    data: json['data'] as String? ?? '',
+    done: json['done'] == true,
+    error: json['error'] == true,
+  );
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': 'history_chunk', 'sessionId': sessionId, 'request': request,
+    'data': data, 'done': done, 'error': error,
+  };
 }
 
 class ShellReadyEvent extends ServiceEvent {

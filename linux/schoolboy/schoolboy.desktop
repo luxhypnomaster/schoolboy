@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Школьник
+Comment=Терминал, сопряжение и диагностика
+Exec=/usr/local/bin/schoolboy
+Icon=schoolboy
+Terminal=true
+Categories=System;TerminalEmulator;

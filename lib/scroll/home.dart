@@ -32,6 +32,10 @@ class ScrollHome extends StatefulWidget {
 
 class _ScrollHomeState extends State<ScrollHome> {
   final _viewport = GlobalKey<ScrollTerminalState>();
+  var _terminalTab = GlobalKey<TerminalTabState>();
+  Terminal? _history;
+  bool _readingHistory = false;
+  bool _zooming = false;
   final _draft = TextEditingController();
   ScrollPreferences? _preferences;
   SshSessionInfo? _session;
@@ -255,12 +259,16 @@ class _ScrollHomeState extends State<ScrollHome> {
       } else if (result != null && result.sessionId != _session?.sessionId) {
         final profiles = await ConnectionStorage.instance.list();
         if (!mounted) return;
-        _profile = profiles
-            .where((item) => item.target == result.displayName)
-            .firstOrNull;
+        if (result.pendingProfile == null) {
+          _profile = profiles
+              .where((item) => item.target == result.displayName)
+              .firstOrNull;
+          _prefs.target = result.displayName;
+          _save();
+        } else {
+          _profile = null;
+        }
         _accept(result, switchProfile: true);
-        _prefs.target = result.displayName;
-        _save();
         return;
       }
       if (restore && _prefs.floating) await _showFloating();
@@ -310,6 +318,9 @@ class _ScrollHomeState extends State<ScrollHome> {
 
   void _accept(SshSessionInfo session, {bool switchProfile = false}) {
     final old = _session;
+    if (old?.sessionId != session.sessionId) {
+      _terminalTab = GlobalKey<TerminalTabState>();
+    }
     _retry?.cancel();
     _retry = null;
     if (old != null && old.sessionId != session.sessionId) {
@@ -328,6 +339,7 @@ class _ScrollHomeState extends State<ScrollHome> {
     }
     setState(() {
       _session = session;
+      _history = null;
       _ready = false;
       _connecting = true;
       _selecting = false;
@@ -338,6 +350,16 @@ class _ScrollHomeState extends State<ScrollHome> {
   Future<void> _onReady(SshSessionInfo session) async {
     if (!mounted || _session?.sessionId != session.sessionId) return;
     _retry?.cancel();
+    if (session.pendingProfile case final profile?) {
+      try {
+        await ConnectionStorage.instance.save(profile);
+      } catch (_) {
+        _notice('SSH подключён, но профиль не удалось сохранить.');
+        return;
+      }
+      if (!mounted || _session?.sessionId != session.sessionId) return;
+      _prefs.tmux = profile.tmuxSession ?? _prefs.tmux;
+    }
     setState(() {
       _ready = true;
       _connecting = false;
@@ -888,6 +910,49 @@ class _ScrollHomeState extends State<ScrollHome> {
     ),
   );
 
+  Future<void> _openHistory() async {
+    if (_readingHistory || !_ready) return;
+    final tab = _terminalTab.currentState;
+    if (tab == null) return;
+    setState(() => _readingHistory = true);
+    try {
+      final text = await tab.captureHistory();
+      if (!mounted || _terminalTab.currentState != tab) return;
+      final history = Terminal(maxLines: 32768);
+      // capture-pane -J already joined soft wraps. Render the snapshot as
+      // plain text; incoming live SSH frames retain their ANSI semantics.
+      final plain = text.replaceAll(
+        RegExp(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]'),
+        '',
+      );
+      history.write(plain.replaceAll('\n', '\r\n'));
+      _viewport.currentState?.clearSelection();
+      setState(() {
+        _history = history;
+        _readingHistory = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _viewport.currentState?.toLive(),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _readingHistory = false);
+      _notice('Не удалось получить историю tmux. Текущий вывод сохранён.');
+    } finally {
+      if (mounted && _readingHistory) setState(() => _readingHistory = false);
+    }
+  }
+
+  void _live() {
+    if (_history != null) {
+      _viewport.currentState?.clearSelection();
+      setState(() => _history = null);
+    }
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _viewport.currentState?.toLive(),
+    );
+  }
+
   Widget _chrome(Terminal? terminal) {
     final showStrip = _floating && !_expanded;
     final hidePanel = showStrip || (_floating && _gesturing && _width < .74);
@@ -942,7 +1007,9 @@ class _ScrollHomeState extends State<ScrollHome> {
                           ),
                           Expanded(
                             child: Text(
-                              'Школьник · $_status',
+                              _history == null
+                                  ? 'Школьник · $_status'
+                                  : 'Школьник · История tmux',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -980,8 +1047,18 @@ class _ScrollHomeState extends State<ScrollHome> {
                                 if (terminal != null)
                                   ScrollTerminal(
                                     key: _viewport,
-                                    terminal: terminal,
-                                    resize: !hidePanel && !_gesturing,
+                                    terminal: _history ?? terminal,
+                                    resize:
+                                        !hidePanel && !_gesturing && !_zooming,
+                                    fontSize: _prefs.fontSize,
+                                    onZoom: (size) => setState(() {
+                                      _zooming = true;
+                                      _prefs.fontSize = size;
+                                    }),
+                                    onZoomEnd: () {
+                                      setState(() => _zooming = false);
+                                      _save();
+                                    },
                                     color: _prefs.pink
                                         ? scrollPink
                                         : scrollGreen,
@@ -1013,13 +1090,26 @@ class _ScrollHomeState extends State<ScrollHome> {
                                       ),
                                     ),
                                   ),
+                                if (terminal != null &&
+                                    _ready &&
+                                    _history == null)
+                                  Align(
+                                    alignment: Alignment.bottomLeft,
+                                    child: _icon(
+                                      _readingHistory
+                                          ? Icons.hourglass_empty
+                                          : Icons.history,
+                                      'История tmux',
+                                      _openHistory,
+                                    ),
+                                  ),
                                 if (terminal != null)
                                   Align(
                                     alignment: Alignment.bottomRight,
                                     child: _icon(
                                       Icons.vertical_align_bottom,
                                       'Вернуться к текущему выводу',
-                                      () => _viewport.currentState?.toLive(),
+                                      _live,
                                     ),
                                   ),
                               ],
@@ -1094,7 +1184,7 @@ class _ScrollHomeState extends State<ScrollHome> {
       body: session == null
           ? _chrome(null)
           : TerminalTab(
-              key: ValueKey(session.sessionId),
+              key: _terminalTab,
               session: session,
               onDisconnected: () {},
               scrollBuilder: (_, terminal, _) => _chrome(terminal),

@@ -1653,8 +1653,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "flutter_rust_bridge 2.11.1 (git+https://github.com/futpib/flutter_rust_bridge?branch=master)",
+ "iroh",
  "iroh-ssh",
  "log",
+ "subtle",
  "tokio",
 ]
 

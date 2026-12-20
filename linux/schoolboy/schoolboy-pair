@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Pair the current schoolboy account with one phone via temporary Iroh."""
+import base64
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import secrets
+import selectors
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import time
+
+UID = os.geteuid()
+HEX_ID = re.compile(r"[0-9a-f]{64}")
+SSH_PREFIX = b"\0\0\0\x0bssh-ed25519\0\0\0\x20"
+TMUX = "schoolboy"
+
+
+def command(args, seconds=8):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=seconds)
+    if result.returncode:
+        raise RuntimeError(f"{Path(args[0]).name} завершился с кодом {result.returncode}.")
+    return result.stdout
+
+
+def argument(args, option):
+    for index, value in enumerate(args):
+        if value == option and index + 1 < len(args):
+            return args[index + 1]
+        if value.startswith(option + "="):
+            return value.split("=", 1)[1]
+    return None
+
+
+def server_configuration():
+    matches = []
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            if (proc / "comm").read_text().strip() not in {"iroh-ssh", "iroh-ssh.linux"}:
+                continue
+            raw = (proc / "cmdline").read_bytes()
+            args = [os.fsdecode(part) for part in raw.rstrip(b"\0").split(b"\0")]
+            if len(args) < 2 or Path(args[0]).name not in {"iroh-ssh", "iroh-ssh.linux"}:
+                continue
+            if args[1] not in {"server", "service"} or "install" in args[2:] or "uninstall" in args[2:]:
+                continue
+            if args[1] == "server" and not {"--persist", "-p"}.intersection(args[2:]):
+                continue
+            key_dir = argument(args[2:], "--key-dir")
+            if key_dir:
+                path = Path(key_dir)
+                if not path.is_absolute():
+                    path = (proc / "cwd").resolve(strict=True) / path
+            else:
+                path = Path(pwd.getpwuid(proc.stat().st_uid).pw_dir) / ".ssh"
+            exe = shutil.which(args[0]) or os.readlink(proc / "exe")
+            port = int(argument(args[2:], "--ssh-port") or "22")
+            if not 1 <= port <= 65535:
+                continue
+            matches.append((exe, path, port, args[1]))
+        except (OSError, ValueError, KeyError):
+            continue
+    if len(matches) != 1:
+        raise RuntimeError("Нужен один работающий Iroh SSH 0.2.12 с постоянной идентичностью.")
+    exe, key_dir, port, mode = matches[0]
+    if command([exe, "version"]).strip() != "iroh-ssh version 0.2.12":
+        raise RuntimeError("Для сопряжения ожидается Iroh SSH 0.2.12.")
+    info = command([exe, "info", "--key-dir", str(key_dir)])
+    pattern = rf"Your {mode} iroh-ssh endpoint id:\s+iroh-ssh [^@\r\n]+@([a-f0-9]{{64}})"
+    endpoint = re.search(pattern, info)
+    if endpoint is None:
+        raise RuntimeError("Endpoint ID запущенной службы не найден в её каталоге ключей.")
+    return endpoint.group(1), port
+
+
+def public_blob(key):
+    parts = key.split()
+    if len(parts) != 2 or parts[0] != "ssh-ed25519" or len(parts[1]) != 68:
+        raise ValueError("Ожидается открытый ключ Ed25519 без параметров.")
+    blob = base64.b64decode(parts[1], validate=True)
+    if len(blob) != 51 or not blob.startswith(SSH_PREFIX):
+        raise ValueError("Повреждён открытый ключ Ed25519.")
+    return blob
+
+
+def ssh_fingerprint(port):
+    keys = command(["ssh-keyscan", "-T", "4", "-t", "ed25519", "-p", str(port), "127.0.0.1"])
+    blobs = {
+        public_blob(" ".join(line.split()[1:3]))
+        for line in keys.splitlines() if line and not line.startswith("#")
+    }
+    if len(blobs) != 1:
+        raise RuntimeError("Не удалось однозначно определить ключ SSH-хоста Ed25519.")
+    value = base64.b64encode(hashlib.sha256(blobs.pop()).digest()).decode().rstrip("=")
+    return f"SHA256:{value}"
+
+
+def contains_key(data, expected):
+    for line in data.splitlines():
+        if line.lstrip().startswith(b"#"):
+            continue
+        try:
+            fields = shlex.split(line.decode("utf-8", errors="surrogateescape"))
+        except ValueError:
+            continue
+        if any(fields[index:index + 2] == expected for index in range(min(2, len(fields)))):
+            return True
+    return False
+
+
+def register_key(home, key):
+    public_blob(key)
+    expected = key.split()
+    directory = home / ".ssh"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    flags = os.O_NOFOLLOW | os.O_CLOEXEC
+    root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | flags)
+    with contextlib.ExitStack() as cleanup:
+        cleanup.callback(os.close, root)
+        if os.fstat(root).st_uid != UID:
+            raise RuntimeError("Каталог .ssh принадлежит другому пользователю.")
+        os.fchmod(root, 0o700)
+        lock = os.open(".schoolboy-pair.lock", os.O_CREAT | os.O_RDWR | flags, 0o600, dir_fd=root)
+        cleanup.callback(os.close, lock)
+        lock_info = os.fstat(lock)
+        if lock_info.st_uid != UID or lock_info.st_nlink != 1 or not stat.S_ISREG(lock_info.st_mode):
+            raise RuntimeError("Некорректный файл блокировки сопряжения.")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        current = None
+        info = None
+        try:
+            current = os.open("authorized_keys", os.O_RDONLY | os.O_NONBLOCK | flags, dir_fd=root)
+        except FileNotFoundError:
+            data = b""
+        if current is not None:
+            with os.fdopen(current, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if info.st_uid != UID or info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+                    raise RuntimeError("Некорректный владелец или тип authorized_keys.")
+                data = stream.read(16 * 1024 * 1024 + 1)
+                if len(data) > 16 * 1024 * 1024:
+                    raise RuntimeError("authorized_keys превышает безопасный размер.")
+                if contains_key(data, expected):
+                    os.fchmod(stream.fileno(), 0o600)
+                    return
+        pending = ".schoolboy-" + secrets.token_hex(12)
+        try:
+            fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags, 0o600, dir_fd=root)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                if data and not data.endswith(b"\n"):
+                    stream.write(b"\n")
+                stream.write((key + " schoolboy-scroll\n").encode())
+                stream.flush()
+                os.fsync(stream.fileno())
+            try:
+                replacement = os.stat("authorized_keys", dir_fd=root, follow_symlinks=False)
+            except FileNotFoundError:
+                replacement = None
+            if (None if info is None else (info.st_ino, info.st_mtime_ns, info.st_size)) != (
+                None if replacement is None else (replacement.st_ino, replacement.st_mtime_ns, replacement.st_size)
+            ):
+                raise RuntimeError("authorized_keys изменился во время регистрации.")
+            os.replace(pending, "authorized_keys", src_dir_fd=root, dst_dir_fd=root)
+            os.fsync(root)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(pending, dir_fd=root)
+
+
+def line(process, limit):
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        if not selector.select(limit):
+            raise TimeoutError("Истекло время ожидания сопряжения.")
+        return process.stdout.readline(256).decode("ascii").strip()
+
+
+def main():
+    owner = pwd.getpwuid(UID)
+    if owner.pw_name != "schoolboy":
+        raise RuntimeError("Запускайте schoolboy-pair от пользователя schoolboy.")
+    if sys.argv[1:] == ["--diagnose"]:
+        endpoint, port = server_configuration()
+        print(f"Iroh 0.2.12: {endpoint}; SSH порт: {port}; ключ хоста: {ssh_fingerprint(port)}")
+        return
+    if sys.argv[1:]:
+        raise RuntimeError("Использование: schoolboy-pair [--diagnose].")
+    command(["tmux", "has-session", "-t", "=" + TMUX])
+    endpoint, port = server_configuration()
+    fingerprint = ssh_fingerprint(port)
+    token = secrets.token_urlsafe(32)
+    wire = Path(__file__).resolve().with_name("schoolboy-pair-wire")
+    with subprocess.Popen([wire], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, bufsize=0) as process:
+        try:
+            process.stdin.write((token + "\n").encode())
+            reply = line(process, 30)
+            pair = reply.removeprefix("ENDPOINT ")
+            if not reply.startswith("ENDPOINT ") or not HEX_ID.fullmatch(pair):
+                raise RuntimeError("Временный канал Iroh не запустился.")
+            payload = json.dumps({
+                "type": "schoolboy", "version": 1, "name": "Школьник", "transport": "iroh",
+                "endpoint": endpoint, "username": owner.pw_name, "port": port, "tmux": TMUX,
+                "host_key": fingerprint, "pair_endpoint": pair, "pair_token": token,
+            }, ensure_ascii=False, separators=(",", ":"))
+            print("Отсканируйте QR в Свитке. Канал закроется через пять минут или после регистрации.", flush=True)
+            qr = subprocess.run(["qrencode", "-8", "-t", "ANSIUTF8", "-m", "4"],
+                                input=payload.encode("utf-8"), timeout=15)
+            if qr.returncode:
+                raise RuntimeError("qrencode не вывел QR.")
+            deadline = time.monotonic() + 300
+            last_error = "Канал закрыт: срок действия или лимит попыток исчерпан."
+            while time.monotonic() < deadline:
+                reply = line(process, max(0, deadline - time.monotonic()))
+                if not reply.startswith("KEY "):
+                    raise RuntimeError(last_error)
+                key = reply.removeprefix("KEY ")
+                try:
+                    register_key(Path(owner.pw_dir), key)
+                except (OSError, ValueError, RuntimeError):
+                    process.stdin.write(b"NO\n")
+                    last_error = "Не удалось безопасно сохранить authorized_keys."
+                    continue
+                try:
+                    process.stdin.write(b"OK\n")
+                    process.wait(timeout=5)
+                except (BrokenPipeError, subprocess.TimeoutExpired):
+                    pass
+                blob = public_blob(key)
+                pin = base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+                print(f"Открытый ключ зарегистрирован, канал закрыт. SHA256:{pin}")
+                return
+            raise RuntimeError(last_error)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+        print(f"Сопряжение: {error}", file=sys.stderr)
+        sys.exit(1)

@@ -8,6 +8,7 @@ import 'package:iroh_ssh_app/models/connection_target.dart';
 import 'package:iroh_ssh_app/models/connection_type.dart';
 import 'package:iroh_ssh_app/models/tab_kind.dart';
 import 'package:iroh_ssh_app/screens/qr_scanner_screen.dart';
+import '../scroll/pairing.dart';
 import 'package:iroh_ssh_app/services/connection_storage.dart';
 import 'package:iroh_ssh_app/services/key_storage.dart';
 import 'package:iroh_ssh_app/services/identity_selection.dart';
@@ -54,6 +55,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   bool _useDefaultRelays = true;
   List<String> _customRelayUrls = [];
   bool _connecting = false;
+  bool _pairing = false;
   String? _error;
   String? _targetError;
   List<SavedConnection> _savedConnections = [];
@@ -195,12 +197,70 @@ class _ConnectScreenState extends State<ConnectScreen> {
       context,
     ).push<String>(MaterialPageRoute(builder: (_) => const QrScannerScreen()));
     if (result == null || !mounted) return;
+    if (_pairing || _connecting) return;
+    if (widget.scrollTmux != null) {
+      try {
+        final qr = SchoolboyQr.parse(result);
+        if (qr != null) {
+          if (qr.sample) {
+            setState(() {
+              _connectionType = ConnectionType.iroh;
+              _targetController.text = qr.target;
+              _tmux.text = qr.tmux;
+              _error = 'Тестовый QR. Для сопряжения запустите schoolboy-pair.';
+            });
+            return;
+          }
+          await _pair(qr);
+          return;
+        }
+      } on FormatException catch (error) {
+        setState(() => _error = error.message.toString());
+        return;
+      }
+    }
     setState(() {
       _targetController.text = result.trim();
       _targetError = null;
       _identitySelectionEdited = false;
       _selectIdentitiesForTarget();
     });
+  }
+
+  Future<void> _pair(SchoolboyQr qr) async {
+    setState(() {
+      _pairing = true;
+      _connectionType = ConnectionType.iroh;
+      _tabKind = TabKind.terminal;
+      _targetController.text = qr.target;
+      _tmux.text = qr.tmux;
+      _targetError = null;
+      _error = null;
+    });
+    try {
+      final keys = KeyStorage.instance;
+      final name = 'schoolboy-${qr.endpoint}';
+      final existing = (await keys.listKeys()).where((key) => key.name == name).firstOrNull;
+      final key = existing ?? await keys.generateKey(name);
+      await registerSchoolboyKey(qr, key);
+      if (!mounted) return;
+      final profile = SavedConnection(
+        target: qr.target,
+        identityIds: [localIdentityId(name)],
+        hostKey: qr.hostKey,
+        tmuxSession: qr.tmux,
+        irohPort: qr.port,
+      );
+      await _connectTo(qr.target, pairedProfile: profile, newPairing: true);
+    } on PairingRejected {
+      if (mounted) setState(() => _error = 'Сопряжение отклонено. Откройте свежий QR на ноутбуке.');
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message.toString());
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Не удалось подготовить ключ сопряжения.');
+    } finally {
+      if (mounted) setState(() => _pairing = false);
+    }
   }
 
   @override
@@ -257,11 +317,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
     bool overrideRelays = false,
     bool useDefaultRelays = true,
     List<String> customRelayUrls = const [],
+    SavedConnection? pairedProfile,
+    bool newPairing = false,
   }) async {
     if (_connecting) return;
     final scroll = widget.scrollTmux != null;
     final tmuxName = scroll && kind == TabKind.terminal && connectionType != ConnectionType.local
-        ? _tmux.text.trim() : null;
+        ? pairedProfile?.tmuxSession ?? _tmux.text.trim() : null;
     if (tmuxName != null && !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(tmuxName)) {
       if (widget.quiet) {
         Navigator.of(context).pop();
@@ -272,7 +334,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
     final selectedIdentityIds = connectionType == ConnectionType.local
         ? <String>[]
-        : List<String>.of(_selectedIdentityIds);
+        : List<String>.of(pairedProfile?.identityIds ?? _selectedIdentityIds);
     final String username;
     final String? endpointId;
     final String? sshHost;
@@ -307,8 +369,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
         savedTarget = '';
     }
 
+    final pinned = pairedProfile ?? _savedConnections
+        .where((item) => item.target == savedTarget && item.hostKey != null)
+        .firstOrNull;
     final reusable = widget.reusableSession;
-    if (widget.returnResult && reusable != null && reusable.connectionType == connectionType
+    if (!newPairing && widget.returnResult && reusable != null && reusable.connectionType == connectionType
         && reusable.displayName == savedTarget && reusable.kind == kind
         && tmuxName == widget.scrollTmux) {
       Navigator.of(context).pop(reusable);
@@ -398,6 +463,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     displayName: event.displayName,
                     connectionType: connectionType,
                     kind: kind,
+                    pendingProfile: pairedProfile,
                   ),
                 );
               }
@@ -417,6 +483,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
             kind: kind,
             keysOnly: scroll && connectionType != ConnectionType.local,
             tmuxSession: tmuxName,
+            hostKey: pinned?.hostKey,
             connectRequest: request,
             endpointId: endpointId,
             username: username,
@@ -439,7 +506,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         }
         if (tmuxName != null) widget.onTmuxChanged?.call(tmuxName);
 
-        if (connectionType != ConnectionType.local) {
+        if (connectionType != ConnectionType.local && pairedProfile == null) {
           await ConnectionStorage.instance.save(
             SavedConnection(
               target: savedTarget,
@@ -448,6 +515,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
               useDefaultRelays: useDefaultRelays,
               customRelayUrls: customRelayUrls,
               identityIds: selectedIdentityIds,
+              hostKey: pinned?.hostKey,
+              tmuxSession: scroll ? tmuxName : pinned?.tmuxSession,
+              irohPort: pinned?.irohPort,
             ),
           );
           await _loadConnections();
@@ -613,6 +683,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       overrideRelays: conn.overrideRelays,
       useDefaultRelays: conn.useDefaultRelays,
       customRelayUrls: conn.customRelayUrls,
+      pairedProfile: conn.hostKey != null ? conn : null,
     );
   }
 
@@ -731,7 +802,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       IconButton(
                         icon: const Icon(Icons.qr_code_scanner),
                         tooltip: 'Scan QR code',
-                        onPressed: _connecting ? null : _scanTarget,
+                        onPressed: _connecting || _pairing ? null : _scanTarget,
                       ),
                   ],
                 ),
@@ -862,7 +933,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
             const SizedBox(height: 8),
           ],
           FilledButton(
-            onPressed: _connecting ? null : _connect,
+            onPressed: _connecting || _pairing ? null : _connect,
             child: _connecting
                 ? const SizedBox(
                     height: 20,

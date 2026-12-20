@@ -14,6 +14,9 @@ class ScrollTerminal extends StatefulWidget {
     required this.resize,
     required this.onSelection,
     required this.onNotice,
+    this.fontSize = 13,
+    this.onZoom,
+    this.onZoomEnd,
   });
 
   final Terminal terminal;
@@ -21,6 +24,9 @@ class ScrollTerminal extends StatefulWidget {
   final bool resize;
   final ValueChanged<bool> onSelection;
   final ValueChanged<String> onNotice;
+  final double fontSize;
+  final ValueChanged<double>? onZoom;
+  final VoidCallback? onZoomEnd;
 
   @override
   State<ScrollTerminal> createState() => ScrollTerminalState();
@@ -38,6 +44,40 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   Offset? _dragPosition;
   Timer? _autoScroll;
   bool _frameQueued = false;
+  final _fingers = <int, Offset>{};
+  double? _initialDistance;
+  double _initialFont = 13;
+
+  void _down(PointerDownEvent event) {
+    _fingers[event.pointer] = event.position;
+    if (_fingers.length == 2 && widget.onZoom != null) {
+      final fingers = _fingers.values.toList();
+      _initialDistance = (fingers[0] - fingers[1]).distance;
+      _initialFont = widget.fontSize;
+      _stopDrag();
+    }
+  }
+
+  void _move(PointerMoveEvent event) {
+    if (!_fingers.containsKey(event.pointer)) return;
+    _fingers[event.pointer] = event.position;
+    final original = _initialDistance;
+    if (original == null || original < 1 || _fingers.length != 2) return;
+    final fingers = _fingers.values.toList();
+    widget.onZoom?.call(
+      (_initialFont * (fingers[0] - fingers[1]).distance / original)
+          .clamp(8, 28)
+          .toDouble(),
+    );
+  }
+
+  void _up(PointerEvent event) {
+    _fingers.remove(event.pointer);
+    if (_initialDistance != null && _fingers.length < 2) {
+      _initialDistance = null;
+      widget.onZoomEnd?.call();
+    }
+  }
 
   Terminal get _terminal => widget.terminal;
   bool get selecting => _start != null;
@@ -306,42 +346,51 @@ class ScrollTerminalState extends State<ScrollTerminal> {
       searchHitBackgroundCurrent: base.searchHitBackgroundCurrent,
       searchHitForeground: base.searchHitForeground,
     );
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onLongPressStart: _mark,
-      onPanStart: _panStart,
-      onPanUpdate: (details) {
-        if (_dragStart == null) {
-          _scrollBy(-details.delta.dy);
-        } else {
-          _dragPosition = details.globalPosition;
-          _moveMarker();
-        }
-      },
-      onPanEnd: (_) => _stopDrag(),
-      onPanCancel: _stopDrag,
-      child: ClipRect(
-        child: CustomPaint(
-          foregroundPainter: _MarkerPainter(
-            _repaint,
-            () => _markerPosition(_start),
-            () => _markerPosition(_end),
-          ),
-          child: IgnorePointer(
-            child: TerminalView(
-              _terminal,
-              key: _view,
-              controller: _highlight,
-              scrollController: _scroll,
-              padding: EdgeInsets.zero,
-              backgroundOpacity: 0,
-              autoResize: widget.resize,
-              readOnly: true,
-              hardwareKeyboardOnly: true,
-              simulateScroll: false,
-              scrollOnInput: false,
-              theme: theme,
-              textStyle: const TerminalStyle(fontSize: 13),
+    return Listener(
+      onPointerDown: _down,
+      onPointerMove: _move,
+      onPointerUp: _up,
+      onPointerCancel: _up,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: (details) {
+          if (_initialDistance == null) _mark(details);
+        },
+        onPanStart: _panStart,
+        onPanUpdate: (details) {
+          if (_initialDistance != null) return;
+          if (_dragStart == null) {
+            _scrollBy(-details.delta.dy);
+          } else {
+            _dragPosition = details.globalPosition;
+            _moveMarker();
+          }
+        },
+        onPanEnd: (_) => _stopDrag(),
+        onPanCancel: _stopDrag,
+        child: ClipRect(
+          child: CustomPaint(
+            foregroundPainter: _MarkerPainter(
+              _repaint,
+              () => _markerPosition(_start),
+              () => _markerPosition(_end),
+            ),
+            child: IgnorePointer(
+              child: TerminalView(
+                _terminal,
+                key: _view,
+                controller: _highlight,
+                scrollController: _scroll,
+                padding: EdgeInsets.zero,
+                backgroundOpacity: 0,
+                autoResize: widget.resize,
+                readOnly: true,
+                hardwareKeyboardOnly: true,
+                simulateScroll: false,
+                scrollOnInput: false,
+                theme: theme,
+                textStyle: TerminalStyle(fontSize: widget.fontSize),
+              ),
             ),
           ),
         ),
