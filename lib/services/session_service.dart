@@ -64,6 +64,9 @@ class SshSessionService extends TaskHandler {
         }
       }
       _handleCommand(command);
+      if (command is AttachCommand && owner != null && id != null) {
+        _sendToUi(jsonEncode({'type': 'ui_owner_ack', 'sessionId': id, 'uiOwner': owner}));
+      }
     } catch (e) {
       _sendToUi(ErrorEvent(message: 'Failed to parse command: $e').encode());
     }
