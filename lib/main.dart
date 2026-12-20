@@ -120,8 +120,9 @@ class _IrohSshAppState extends State<IrohSshApp> {
           useMaterial3: true,
           brightness: Brightness.dark,
         ),
-        home: const Scaffold(
-          body: Center(child: CircularProgressIndicator()),
+        home: Scaffold(
+          backgroundColor: widget.overlay ? Colors.transparent : null,
+          body: widget.overlay ? const SizedBox.shrink() : const Center(child: CircularProgressIndicator()),
         ),
       );
     }
