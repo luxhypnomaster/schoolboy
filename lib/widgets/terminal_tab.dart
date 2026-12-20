@@ -240,7 +240,17 @@ class TerminalTabState extends State<TerminalTab>
 
     // Request replay + live output
     _sendOwned(AttachCommand(sessionId: widget.session.sessionId));
-
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      if (mounted && !_ownership.isCompleted) {
+        _sendOwned(AttachCommand(sessionId: widget.session.sessionId));
+      }
+    });
+    Future<void>.delayed(const Duration(seconds: 8), () {
+      if (mounted && !_ownership.isCompleted) {
+        setState(() => _authFailed = true);
+        widget.onConnectionError?.call('Нет подтверждения подключения к SSH-сервису');
+      }
+    });
   }
 
   void _onServiceData(Object data) {
@@ -303,6 +313,7 @@ class TerminalTabState extends State<TerminalTab>
         case ShellReadyEvent()
             when event.sessionId == widget.session.sessionId:
           _shellReady = true;
+          if (mounted) setState(() => _connected = true);
           widget.onShellReady?.call();
         default:
           break;
