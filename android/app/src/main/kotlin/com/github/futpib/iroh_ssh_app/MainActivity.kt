@@ -63,6 +63,7 @@ class MainActivity : FlutterFragmentActivity() {
                         checkNotNull(call.argument<Double>("height")),
                         checkNotNull(call.argument<Double>("edgeY")),
                         call.argument<Boolean>("edgeAnchor") == true,
+                        checkNotNull(flutterEngine),
                     )
                     result.success(null)
                 }
