@@ -85,6 +85,8 @@ class TerminalTabState extends State<TerminalTab>
       ...command.toJson(), 'uiOwner': _uiOwner,
     }));
   }
+  final _ownership = Completer<void>();
+  Future<void> get ownershipConfirmed => _ownership.future;
   String? _lastHostKeyRequest;
   Completer<String>? _ipcAuthCompleter;
   StringBuffer _ipcAuthBuffer = StringBuffer();
@@ -239,12 +241,20 @@ class TerminalTabState extends State<TerminalTab>
     // Request replay + live output
     _sendOwned(AttachCommand(sessionId: widget.session.sessionId));
 
-    setState(() => _connected = true);
   }
 
   void _onServiceData(Object data) {
     if (data is! String) return;
     try {
+      final envelope = jsonDecode(data) as Map<String, dynamic>;
+      if (envelope['type'] == 'ui_owner_ack') {
+        if (envelope['sessionId'] == widget.session.sessionId &&
+            envelope['uiOwner'] == _uiOwner && mounted) {
+          if (!_ownership.isCompleted) _ownership.complete();
+          setState(() => _connected = true);
+        }
+        return;
+      }
       final event = ServiceEvent.decode(data);
       switch (event) {
         case OutputEvent() when event.sessionId == widget.session.sessionId:
