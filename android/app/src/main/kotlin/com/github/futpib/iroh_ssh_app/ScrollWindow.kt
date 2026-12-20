@@ -19,18 +19,18 @@ import io.flutter.embedding.android.FlutterTextureView
 import io.flutter.embedding.engine.FlutterEngine
 
 /** Creates a separate overlay rendering surface while retaining the live Dart session. */
-internal class ScrollWindow(private val activity: MainActivity) {
-    private val manager = activity.applicationContext.getSystemService(WindowManager::class.java)
+internal class ScrollWindow(private val context: Context) {
+    private val manager = context.getSystemService(WindowManager::class.java)
     private var view: View? = null
-    private var original: FlutterView? = null
+    private var original: java.lang.ref.WeakReference<FlutterView>? = null
     private var engine: FlutterEngine? = null
     private var layout: WindowManager.LayoutParams? = null
 
     val showing get() = view != null
 
-    fun show(width: Double, height: Double, edgeY: Double, edgeAnchor: Boolean, liveEngine: FlutterEngine) {
-        check(Settings.canDrawOverlays(activity)) { "Разрешите показ поверх приложений." }
-        val metrics = activity.resources.displayMetrics
+    fun show(width: Double, height: Double, edgeY: Double, edgeAnchor: Boolean, liveEngine: FlutterEngine, host: FlutterView? = null) {
+        check(Settings.canDrawOverlays(context)) { "Разрешите показ поверх приложений." }
+        val metrics = context.resources.displayMetrics
         val params = layout ?: WindowManager.LayoutParams(
             0, 0,
             if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -61,7 +61,7 @@ internal class ScrollWindow(private val activity: MainActivity) {
         } else {
             screenWidth = metrics.widthPixels
             screenHeight = metrics.heightPixels
-            insetTop = activity.window.decorView.rootWindowInsets?.stableInsetTop ?: 0
+            insetTop = 0
             insetRight = 0
         }
         val strip = (72 * metrics.density).toInt()
@@ -72,30 +72,25 @@ internal class ScrollWindow(private val activity: MainActivity) {
         val current = view
         if (current != null) {
             manager.updateViewLayout(current, params)
-            if (activity.hasWindowFocus()) activity.moveTaskToBack(true)
             return
         }
 
-        val host = activity.findViewById<FlutterView>(FlutterFragment.FLUTTER_VIEW_ID)
-            ?: error("Экран Свитка ещё не готов.")
-        val context = activity.applicationContext
         val flutter = FlutterView(context, FlutterTextureView(context))
         flutter.setBackgroundColor(Color.TRANSPARENT)
         makeTextureTransparent(flutter)
-        host.detachFromFlutterEngine()
+        host?.detachFromFlutterEngine()
         try {
             flutter.attachToFlutterEngine(liveEngine)
             manager.addView(flutter, params)
         } catch (error: Exception) {
             flutter.detachFromFlutterEngine()
-            host.attachToFlutterEngine(liveEngine)
+            host?.attachToFlutterEngine(liveEngine)
             throw error
         }
         view = flutter
-        original = host
+        original = host?.let { java.lang.ref.WeakReference(it) }
         engine = liveEngine
         layout = params
-        activity.moveTaskToBack(true)
     }
 
     private fun makeTextureTransparent(root: View) {
@@ -112,7 +107,7 @@ internal class ScrollWindow(private val activity: MainActivity) {
         if (focused) {
             params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
         } else {
-            val input = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            val input = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             input.hideSoftInputFromWindow(flutter.windowToken, 0)
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
@@ -125,7 +120,7 @@ internal class ScrollWindow(private val activity: MainActivity) {
         layout = null
         manager.removeViewImmediate(flutter)
         (flutter as FlutterView).detachFromFlutterEngine()
-        engine?.let { original?.attachToFlutterEngine(it) }
+        engine?.let { original?.get()?.attachToFlutterEngine(it) }
         original = null
         engine = null
     }
