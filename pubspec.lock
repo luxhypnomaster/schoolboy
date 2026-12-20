@@ -331,6 +331,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.35"
+  flutter_overlay_window:
+    dependency: "direct main"
+    description:
+      path: "."
+      ref: d272e2c14610462712cd45eb7985ab261c846a99
+      resolved-ref: d272e2c14610462712cd45eb7985ab261c846a99
+      url: "https://github.com/X-SLAYER/flutter_overlay_window.git"
+    source: git
+    version: "1.0.2"
   flutter_pty:
     dependency: "direct main"
     description:
