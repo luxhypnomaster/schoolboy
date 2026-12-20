@@ -1,0 +1,42 @@
+name: Build Schoolboy Iroh transport
+on:
+  push:
+    branches: [feat/iroh-upgrade]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+      - name: Build pinned Linux transport
+        run: |
+          cargo install --locked --git https://github.com/futpib/iroh-ssh --rev d908e64d5b4c5a8ca79ab6b87fe561895f229b4b --root "$RUNNER_TEMP/candidate" iroh-ssh
+          "$RUNNER_TEMP/candidate/bin/iroh-ssh" version
+      - name: Verify existing client compatibility
+        run: |
+          flutter pub get --enforce-lockfile
+          python3 -m venv "$RUNNER_TEMP/fixture"
+          "$RUNNER_TEMP/fixture/bin/pip" install paramiko==5.1.0
+          cargo build --locked --manifest-path rust/Cargo.toml --example scroll_compat
+          candidate="$RUNNER_TEMP/candidate/bin/iroh-ssh"
+          "$RUNNER_TEMP/fixture/bin/python" scripts/test-iroh-compat.py "$candidate" rust/target/debug/examples/scroll_compat --expected-sha256 "$(sha256sum "$candidate" | cut -d' ' -f1)"
+      - name: Package verified transport
+        run: |
+          mkdir -p build/iroh-upgrade
+          install -m 755 "$RUNNER_TEMP/candidate/bin/iroh-ssh" build/iroh-upgrade/iroh-ssh
+          printf '%s\n' d908e64d5b4c5a8ca79ab6b87fe561895f229b4b > build/iroh-upgrade/upstream-commit.txt
+          (cd build/iroh-upgrade && sha256sum iroh-ssh > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: schoolboy-iroh-linux-x86_64
+          path: build/iroh-upgrade/
+          if-no-files-found: error
