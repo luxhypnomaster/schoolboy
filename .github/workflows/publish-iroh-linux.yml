@@ -1,0 +1,33 @@
+name: Publish Schoolboy Linux upgrade
+on:
+  push:
+    branches: [feat/iroh-upgrade]
+    paths: ['.github/workflows/publish-iroh-linux.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: schoolboy-iroh-linux-x86_64
+          run-id: 50675479048
+          github-token: ${{ github.token }}
+          path: release
+      - name: Validate and package
+        run: |
+          bash -n linux/schoolboy/upgrade-iroh.sh
+          (cd release && sha256sum --strict -c SHA256SUMS)
+          install -m 755 linux/schoolboy/upgrade-iroh.sh release/upgrade-iroh.sh
+          chmod +x release/iroh-ssh
+          release/iroh-ssh version
+          tar -C release -czf schoolboy-iroh-linux-x86_64.tar.gz .
+          sha256sum schoolboy-iroh-linux-x86_64.tar.gz > LINUX-SHA256SUMS
+      - name: Publish Linux-only release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create schoolboy-iroh-1.3.0 schoolboy-iroh-linux-x86_64.tar.gz LINUX-SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Schoolboy Linux Iroh 1.3.0" --notes "Linux-only candidate. Transport verified in run 50675479048. Installer requires local Xubuntu acceptance."
