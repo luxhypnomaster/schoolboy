@@ -32,7 +32,7 @@ cp build/app/outputs/flutter-apk/app-release.apk "$output/$apk"
 (
   cd "$output"
   "$build_tools/apksigner" verify --verbose --print-certs "$apk" > certificate.txt
-  "$build_tools/zipalign" -c -P 16 4 "$apk" > alignment.txt
+  "$build_tools/zipalign" -c -v -P 16 4 "$apk" > alignment.txt
   "$build_tools/aapt" dump badging "$apk" > package.txt
   grep -F "package: name='io.github.luxhypnomaster.scroll' versionCode='$version_code' versionName='$version_name'" package.txt
   grep -E "^native-code: '$abi'[[:space:]]*$" package.txt
