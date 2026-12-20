@@ -996,8 +996,8 @@ class _ScrollHomeState extends State<ScrollHome> {
   }
 
   Widget _chrome(Terminal? terminal) {
-    final showStrip = _floating && !_expanded && (!_gesturing || _width < .74);
-    final hidePanel = showStrip || (_floating && _gesturing && _width < .74);
+    final showStrip = _floating && !_expanded;
+    final hidePanel = showStrip;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -1038,7 +1038,7 @@ class _ScrollHomeState extends State<ScrollHome> {
                           : null,
                       onHorizontalDragEnd: _floating
                           ? (event) => _setExpanded(
-                              _width > .7 && (event.primaryVelocity ?? 0) < 400,
+                              _width > .85 && (event.primaryVelocity ?? 0) < 250,
                             )
                           : null,
                       onHorizontalDragCancel: _floating
