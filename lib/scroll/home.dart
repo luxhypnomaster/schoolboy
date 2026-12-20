@@ -520,6 +520,15 @@ class _ScrollHomeState extends State<ScrollHome> {
                 title: const Text('Применить масштаб'),
                 onTap: () => Navigator.pop(context, 'applyFont'),
               ),
+              ListTile(
+                title: Text('Прозрачность фона — ${((1 - _prefs.opacity) * 100).round()}%'),
+                subtitle: Slider(
+                  value: 1 - _prefs.opacity,
+                  min: 0,
+                  max: .92,
+                  onChanged: (value) => update(() => _prefs.opacity = 1 - value),
+                ),
+              ),
               SwitchListTile(
                 title: const Text('Плавающий режим'),
                 value: _prefs.floating,
