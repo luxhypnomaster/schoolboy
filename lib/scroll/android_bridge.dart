@@ -20,7 +20,7 @@ class ScrollAndroid {
     final screen = await FlutterOverlayWindow.getScreenSize();
     final w = edgeAnchor ? 24 : (screen.x * width).round();
     final h = edgeAnchor ? 72 : (screen.y * height).round();
-    final y = edgeAnchor ? ((screen.y - h) * edgeY).round() : 0;
+    final y = edgeAnchor ? ((screen.y * edgeY.clamp(.75, .98) - h / 2).clamp(screen.y * .75, screen.y - h)).round() : 0;
     if (await FlutterOverlayWindow.isActive()) {
       final updated = await FlutterOverlayWindow.updateOverlay(
         x: 0, y: y, width: w, height: h, enableDrag: false,
