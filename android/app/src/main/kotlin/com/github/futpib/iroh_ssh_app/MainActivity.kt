@@ -1,6 +1,9 @@
 package com.github.futpib.iroh_ssh_app
 
 import android.content.Intent
+import android.content.Context
+import io.flutter.embedding.android.FlutterView
+import io.flutter.embedding.android.FlutterFragment
 import android.content.res.Configuration
 import android.net.Uri
 import android.provider.Settings
@@ -19,7 +22,11 @@ class MainActivity : FlutterFragmentActivity() {
         private const val SHOW_ACTIVITY = "schoolboy.scroll.SHOW_ACTIVITY"
     }
 
-    private val scrollWindow by lazy { ScrollWindow(this) }
+    private val overlayShowing get() = ScrollOverlayService.window?.showing == true
+
+    override fun provideFlutterEngine(context: Context): FlutterEngine? = ScrollOverlayService.retainedEngine
+
+    override fun shouldDestroyEngineWithHost(): Boolean = ScrollOverlayService.retainedEngine !== flutterEngine
     private var scrollFiles: ScrollFiles? = null
     private var scrollChannel: MethodChannel? = null
     private var permissionResult: MethodChannel.Result? = null
@@ -58,27 +65,27 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
                 "window" -> {
-                    scrollWindow.show(
+                    ScrollOverlayService.open(this, checkNotNull(flutterEngine), findViewById<FlutterView>(FlutterFragment.FLUTTER_VIEW_ID),
                         checkNotNull(call.argument<Double>("width")),
                         checkNotNull(call.argument<Double>("height")),
                         checkNotNull(call.argument<Double>("edgeY")),
                         call.argument<Boolean>("edgeAnchor") == true,
-                        checkNotNull(flutterEngine),
                     )
+                    moveTaskToBack(true)
                     result.success(null)
                 }
                 "hide" -> {
-                    if (scrollWindow.showing) {
+                    if (overlayShowing) {
                         startActivity(Intent(this, MainActivity::class.java).apply {
                             action = SHOW_ACTIVITY
                             addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         })
-                        scrollWindow.restore()
+                        ScrollOverlayService.close(this)
                     }
                     result.success(null)
                 }
                 "focus" -> {
-                    scrollWindow.focus(call.arguments == true)
+                    ScrollOverlayService.window?.focus(call.arguments == true)
                     result.success(null)
                 }
                 "import" -> checkNotNull(scrollFiles).importFile(result)
@@ -99,12 +106,12 @@ class MainActivity : FlutterFragmentActivity() {
         super.onNewIntent(intent)
         when (intent.action) {
             Intent.ACTION_SEND -> {
-                if (scrollWindow.showing) scrollWindow.restore()
+                if (overlayShowing) ScrollOverlayService.close(this)
                 scrollChannel?.invokeMethod("shownActivity", null)
                 scrollFiles?.receive(intent)
             }
             SHOW_ACTIVITY -> Unit
-            else -> if (scrollWindow.showing) {
+            else -> if (overlayShowing) {
                 moveTaskToBack(true)
                 scrollChannel?.invokeMethod("showScroll", null)
             }
@@ -123,26 +130,25 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (scrollWindow.showing) scrollChannel?.invokeMethod("metricsChanged", null)
+        if (overlayShowing) scrollChannel?.invokeMethod("metricsChanged", null)
     }
 
     override fun onResume() {
         super.onResume()
-        if (scrollWindow.showing) {
+        if (overlayShowing) {
             window.decorView.post {
-                if (scrollWindow.showing) moveTaskToBack(true)
+                if (overlayShowing) moveTaskToBack(true)
             }
         }
     }
 
     override fun onStop() {
         super.onStop()
-        if (scrollWindow.showing) flutterEngine?.lifecycleChannel?.appIsResumed()
+        if (overlayShowing) flutterEngine?.lifecycleChannel?.appIsResumed()
     }
 
     override fun onDestroy() {
-        scrollWindow.restore()
-        scrollChannel?.setMethodCallHandler(null)
+        if (!overlayShowing) scrollChannel?.setMethodCallHandler(null)
         scrollFiles?.close()
         super.onDestroy()
     }
