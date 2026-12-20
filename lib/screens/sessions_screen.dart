@@ -252,7 +252,7 @@ class _SessionsScreenState extends State<SessionsScreen>
     tabState?.disableFocus();
     await showDialog(
       context: context,
-      builder: (ctx) => _ConnectionInfoDialog(session: session),
+      builder: (ctx) => ConnectionInfoDialog(session: session),
     );
     tabState?.enableFocus();
   }
@@ -589,16 +589,16 @@ class _SessionsScreenState extends State<SessionsScreen>
   }
 }
 
-class _ConnectionInfoDialog extends StatefulWidget {
+class ConnectionInfoDialog extends StatefulWidget {
   final SshSessionInfo session;
 
-  const _ConnectionInfoDialog({required this.session});
+  const ConnectionInfoDialog({required this.session});
 
   @override
-  State<_ConnectionInfoDialog> createState() => _ConnectionInfoDialogState();
+  State<ConnectionInfoDialog> createState() => _ConnectionInfoDialogState();
 }
 
-class _ConnectionInfoDialogState extends State<_ConnectionInfoDialog> {
+class _ConnectionInfoDialogState extends State<ConnectionInfoDialog> {
   IrohConnectionInfo? _irohInfo;
   String? _irohError;
   Timer? _timer;

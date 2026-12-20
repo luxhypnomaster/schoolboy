@@ -104,6 +104,7 @@ class SshSessionService extends TaskHandler {
     } catch (e) {
       _sendToUi(ErrorEvent(
         sessionId: sessionId,
+        connectRequest: command.connectRequest,
         message: e.toString(),
       ).encode());
     }
@@ -133,6 +134,8 @@ class SshSessionService extends TaskHandler {
       identities: identities,
       connectionType: ConnectionType.iroh,
       kind: command.kind,
+      keysOnly: command.keysOnly,
+      tmuxSession: command.tmuxSession,
       endpointId: command.endpointId,
       relayUrls: command.relayUrls,
       extraRelayUrls: command.extraRelayUrls,
@@ -159,6 +162,8 @@ class SshSessionService extends TaskHandler {
       identities: identities,
       connectionType: ConnectionType.ssh,
       kind: command.kind,
+      keysOnly: command.keysOnly,
+      tmuxSession: command.tmuxSession,
       sshHost: command.host,
       sshPort: command.sshPort ?? 22,
     );
@@ -195,6 +200,7 @@ class SshSessionService extends TaskHandler {
       connectionType: command.connectionType,
       kind: command.kind,
       host: command.host,
+      connectRequest: command.connectRequest,
     ).encode());
 
     _updateNotification();
@@ -228,11 +234,11 @@ class SshSessionService extends TaskHandler {
     }
   }
 
-  void _handleDisconnect(DisconnectCommand command) {
+  Future<void> _handleDisconnect(DisconnectCommand command) async {
     final session = _sessions[command.sessionId];
     if (session == null) return;
-    session.disconnect();
-    _removeSession(command.sessionId);
+    await session.disconnect();
+    if (_sessions.containsKey(command.sessionId)) _removeSession(command.sessionId);
   }
 
   void _handleInput(InputCommand command) {
@@ -305,10 +311,15 @@ class SshSessionService extends TaskHandler {
   }
 
   void _removeSession(String sessionId) {
-    _sessions.remove(sessionId);
+    final removed = _sessions.remove(sessionId);
     _updateNotification();
-    if (_sessions.isEmpty) {
+    if (_sessions.isEmpty && removed?.keysOnly != true) {
       FlutterForegroundTask.stopService();
+    } else if (_sessions.isEmpty) {
+      FlutterForegroundTask.updateService(
+        notificationTitle: 'Свиток',
+        notificationText: 'Школьник · Отключён',
+      );
     }
   }
 
@@ -318,7 +329,7 @@ class SshSessionService extends TaskHandler {
     final count = _sessions.length;
     if (count > 0) {
       FlutterForegroundTask.updateService(
-        notificationTitle: 'Iroh SSH',
+        notificationTitle: 'Свиток',
         notificationText: '$count active session${count > 1 ? 's' : ''}',
       );
     }

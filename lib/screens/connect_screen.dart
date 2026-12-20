@@ -23,11 +23,21 @@ import 'package:iroh_ssh_app/widgets/network_settings_editor.dart';
 
 class ConnectScreen extends StatefulWidget {
   final bool returnResult;
+  final SavedConnection? autoProfile;
+  final String? scrollTmux;
+  final ValueChanged<String>? onTmuxChanged;
+  final bool quiet;
+  final SshSessionInfo? reusableSession;
   final List<SshSessionInfo> existingSessions;
 
   const ConnectScreen({
     super.key,
     this.returnResult = false,
+    this.autoProfile,
+    this.scrollTmux,
+    this.onTmuxChanged,
+    this.quiet = false,
+    this.reusableSession,
     this.existingSessions = const [],
   });
 
@@ -37,6 +47,7 @@ class ConnectScreen extends StatefulWidget {
 
 class _ConnectScreenState extends State<ConnectScreen> {
   final _targetController = TextEditingController();
+  late final _tmux = TextEditingController(text: widget.scrollTmux ?? '');
   ConnectionType _connectionType = ConnectionType.iroh;
   TabKind _tabKind = TabKind.terminal;
   bool _overrideRelays = false;
@@ -53,9 +64,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
   @override
   void initState() {
     super.initState();
-    _loadConnections();
-    _loadIdentityOptions();
-    _initConnectionType();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    await Future.wait([_loadConnections(), _loadIdentityOptions(), _initConnectionType()]);
+    final profile = widget.autoProfile;
+    if (mounted && profile != null) _onSavedConnectionTap(profile);
   }
 
   Future<void> _initConnectionType() async {
@@ -191,6 +206,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   @override
   void dispose() {
     _targetController.dispose();
+    _tmux.dispose();
     super.dispose();
   }
 
@@ -224,7 +240,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           ForegroundServiceTypes.dataSync,
           ForegroundServiceTypes.specialUse,
         ],
-        notificationTitle: 'Iroh SSH',
+        notificationTitle: 'Свиток',
         notificationText: 'Connecting...',
         notificationButtons: [
           NotificationButton(id: 'disconnect_all', text: 'Disconnect all'),
@@ -242,6 +258,18 @@ class _ConnectScreenState extends State<ConnectScreen> {
     bool useDefaultRelays = true,
     List<String> customRelayUrls = const [],
   }) async {
+    if (_connecting) return;
+    final scroll = widget.scrollTmux != null;
+    final tmuxName = scroll && kind == TabKind.terminal && connectionType != ConnectionType.local
+        ? _tmux.text.trim() : null;
+    if (tmuxName != null && !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(tmuxName)) {
+      if (widget.quiet) {
+        Navigator.of(context).pop();
+      } else {
+        setState(() => _error = 'Введите имя существующей сессии tmux.');
+      }
+      return;
+    }
     final selectedIdentityIds = connectionType == ConnectionType.local
         ? <String>[]
         : List<String>.of(_selectedIdentityIds);
@@ -277,6 +305,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
         sshHost = null;
         sshPort = null;
         savedTarget = '';
+    }
+
+    final reusable = widget.reusableSession;
+    if (widget.returnResult && reusable != null && reusable.connectionType == connectionType
+        && reusable.displayName == savedTarget && reusable.kind == kind
+        && tmuxName == widget.scrollTmux) {
+      Navigator.of(context).pop(reusable);
+      return;
     }
 
     setState(() {
@@ -340,12 +376,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
         // Send connect command via IPC and wait for connected event
         final completer = Completer<SshSessionInfo>();
+        final request = DateTime.now().microsecondsSinceEpoch.toString();
 
         void onData(Object data) {
           if (data is! String) return;
           try {
             final event = ServiceEvent.decode(data);
-            if (event is ConnectedEvent) {
+            if (event is ConnectedEvent && event.connectRequest == request) {
               FlutterForegroundTask.removeTaskDataCallback(onData);
               if (!completer.isCompleted) {
                 completer.complete(
@@ -364,7 +401,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   ),
                 );
               }
-            } else if (event is ErrorEvent) {
+            } else if (event is ErrorEvent && event.connectRequest == request) {
               FlutterForegroundTask.removeTaskDataCallback(onData);
               if (!completer.isCompleted) {
                 completer.completeError(Exception(event.message));
@@ -378,6 +415,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
           ConnectCommand(
             connectionType: connectionType,
             kind: kind,
+            keysOnly: scroll && connectionType != ConnectionType.local,
+            tmuxSession: tmuxName,
+            connectRequest: request,
             endpointId: endpointId,
             username: username,
             displayName: displayName,
@@ -391,7 +431,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
           ).encode(),
         );
 
-        final sessionInfo = await completer.future;
+        final SshSessionInfo sessionInfo;
+        try {
+          sessionInfo = await completer.future.timeout(const Duration(seconds: 22));
+        } finally {
+          FlutterForegroundTask.removeTaskDataCallback(onData);
+        }
+        if (tmuxName != null) widget.onTmuxChanged?.call(tmuxName);
 
         if (connectionType != ConnectionType.local) {
           await ConnectionStorage.instance.save(
@@ -476,7 +522,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      if (widget.quiet) {
+        Navigator.of(context).pop();
+      } else {
+        setState(() => _error = e.toString());
+      }
     } finally {
       if (mounted) {
         setState(() => _connecting = false);
@@ -589,6 +639,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.quiet) {
+      return const Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('Iroh SSH'),
@@ -641,6 +697,18 @@ class _ConnectScreenState extends State<ConnectScreen> {
             },
           ),
           const SizedBox(height: 16),
+          if (widget.scrollTmux != null &&
+              _tabKind == TabKind.terminal && _connectionType != ConnectionType.local) ...[
+            TextField(
+              controller: _tmux,
+              autocorrect: false,
+              decoration: const InputDecoration(
+                labelText: 'Существующая сессия tmux',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (_connectionType != ConnectionType.local) ...[
             TextField(
               controller: _targetController,

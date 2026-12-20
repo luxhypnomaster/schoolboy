@@ -1,0 +1,364 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:xterm/xterm.dart';
+
+const scrollGreen = Color(0xff39ff14);
+const scrollPink = Color(0xffff00dd);
+
+class ScrollTerminal extends StatefulWidget {
+  const ScrollTerminal({
+    super.key,
+    required this.terminal,
+    required this.color,
+    required this.resize,
+    required this.onSelection,
+    required this.onNotice,
+  });
+
+  final Terminal terminal;
+  final Color color;
+  final bool resize;
+  final ValueChanged<bool> onSelection;
+  final ValueChanged<String> onNotice;
+
+  @override
+  State<ScrollTerminal> createState() => ScrollTerminalState();
+}
+
+class ScrollTerminalState extends State<ScrollTerminal> {
+  final _view = GlobalKey<TerminalViewState>();
+  final _highlight = TerminalController();
+  final _scroll = ScrollController();
+  final _repaint = ValueNotifier(0);
+  Buffer? _buffer;
+  CellAnchor? _start;
+  CellAnchor? _end;
+  bool? _dragStart;
+  Offset? _dragPosition;
+  Timer? _autoScroll;
+  bool _frameQueued = false;
+
+  Terminal get _terminal => widget.terminal;
+  bool get selecting => _start != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _terminal.addListener(_scheduleRefresh);
+    _scroll.addListener(_repaintMarkers);
+  }
+
+  @override
+  void dispose() {
+    _terminal.removeListener(_scheduleRefresh);
+    _autoScroll?.cancel();
+    _start?.dispose();
+    _end?.dispose();
+    _scroll.dispose();
+    _highlight.dispose();
+    _repaint.dispose();
+    super.dispose();
+  }
+
+  void _scheduleRefresh() {
+    if (_frameQueued) return;
+    _frameQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _frameQueued = false;
+      if (!mounted) return;
+      if (selecting && !_valid()) {
+        clearSelection();
+        widget.onNotice(
+          'Выбранный текст вытеснен или буфер терминала сменился.',
+        );
+      }
+      _repaintMarkers();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _repaintMarkers() => _repaint.value++;
+
+  bool _valid() =>
+      _buffer == _terminal.buffer &&
+      _start?.attached == true &&
+      (_end == null || _end!.attached);
+
+  void clearSelection() {
+    _start?.dispose();
+    _end?.dispose();
+    _start = null;
+    _end = null;
+    _buffer = null;
+    _highlight.clearSelection();
+    _stopDrag();
+    _repaintMarkers();
+    widget.onSelection(false);
+  }
+
+  void toLive() {
+    if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+  }
+
+  void _scrollBy(double delta) {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    _scroll.jumpTo(
+      (position.pixels + delta).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      ),
+    );
+  }
+
+  CellOffset? _position(Offset global, {required bool end}) {
+    final render = _view.currentState?.renderTerminal;
+    if (render == null || !render.attached || !render.hasSize) return null;
+    final local = render.globalToLocal(global);
+    final row = render
+        .getCellOffset(
+          Offset(
+            local.dx,
+            local.dy.clamp(
+              0,
+              (render.size.height - 1).clamp(0, double.infinity),
+            ),
+          ),
+        )
+        .y;
+    final buffer = _terminal.buffer;
+    if (row < 0 || row >= buffer.height) return null;
+    final origin = render.getOffset(CellOffset(0, row));
+    final line = buffer.lines[row];
+    var column = ((local.dx - origin.dx) / render.cellSize.width).floor().clamp(
+      0,
+      line.length,
+    );
+    if (column > 0 &&
+        column < line.length &&
+        line.getWidth(column) == 0 &&
+        line.getWidth(column - 1) == 2) {
+      column--;
+    }
+    if (end && column < line.length) {
+      column += line.getWidth(column).clamp(1, 2);
+    }
+    return CellOffset(column.clamp(0, line.length), row);
+  }
+
+  void _setMarker(CellOffset cell, {required bool start}) {
+    final anchor = _terminal.buffer.createAnchorFromOffset(cell);
+    if (start) {
+      _start?.dispose();
+      _start = anchor;
+    } else {
+      _end?.dispose();
+      _end = anchor;
+    }
+    final first = _start;
+    final last = _end;
+    if (first != null && last != null) {
+      _highlight.setSelection(
+        _terminal.buffer.createAnchorFromOffset(first.offset),
+        _terminal.buffer.createAnchorFromOffset(last.offset),
+        mode: SelectionMode.line,
+      );
+    }
+    widget.onSelection(true);
+    _repaintMarkers();
+  }
+
+  void _mark(LongPressStartDetails details) {
+    if (selecting && !_valid()) clearSelection();
+    if (_start != null && _end != null) clearSelection();
+    final start = _start == null;
+    final position = _position(details.globalPosition, end: !start);
+    if (position == null) return;
+    _buffer = _terminal.buffer;
+    _setMarker(position, start: start);
+  }
+
+  void selectToEnd() {
+    if (!_valid()) return;
+    final buffer = _terminal.buffer;
+    for (var row = buffer.height - 1; row >= _start!.y; row--) {
+      final line = buffer.lines[row];
+      for (var column = line.length - 1; column >= 0; column--) {
+        if (line.getCodePoint(column) == 0) continue;
+        final end = CellOffset(
+          (column + line.getWidth(column)).clamp(0, line.length),
+          row,
+        );
+        if (!end.isBefore(_start!.offset)) _setMarker(end, start: false);
+        return;
+      }
+    }
+  }
+
+  String? selectedText() {
+    if (!_valid() || _end == null) return null;
+    return _terminal.buffer.getText(
+      BufferRangeLine(_start!.offset, _end!.offset),
+    );
+  }
+
+  Offset? _markerPosition(CellAnchor? anchor) {
+    if (anchor?.attached != true) return null;
+    final render = _view.currentState?.renderTerminal;
+    if (render == null || !render.attached || !render.hasSize) return null;
+    final offset =
+        render.getOffset(anchor!.offset) + Offset(0, render.lineHeight * .8);
+    if (offset.dy < 0 || offset.dy > render.size.height) return null;
+    return offset;
+  }
+
+  void _panStart(DragStartDetails details) {
+    if (!_valid()) return;
+    final render = _view.currentState?.renderTerminal;
+    if (render == null) return;
+    final local = render.globalToLocal(details.globalPosition);
+    final start = _markerPosition(_start);
+    final end = _markerPosition(_end);
+    final startDistance = start == null
+        ? double.infinity
+        : (start - local).distance;
+    final endDistance = end == null ? double.infinity : (end - local).distance;
+    if (startDistance > 22 && endDistance > 22) return;
+    _dragStart = startDistance <= endDistance;
+    _dragPosition = details.globalPosition;
+    _autoScroll = Timer.periodic(const Duration(milliseconds: 45), (_) {
+      if (_dragStart == null || !_valid()) return;
+      final render = _view.currentState?.renderTerminal;
+      if (render == null) return;
+      final position = render.globalToLocal(_dragPosition!);
+      if (position.dy < render.lineHeight) {
+        _scrollBy(-render.lineHeight);
+      } else if (position.dy > render.size.height - render.lineHeight) {
+        _scrollBy(render.lineHeight);
+      }
+      _moveMarker();
+    });
+  }
+
+  void _moveMarker() {
+    if (_dragStart == null || !_valid()) return;
+    final position = _position(_dragPosition!, end: !_dragStart!);
+    if (position != null) _setMarker(position, start: _dragStart!);
+  }
+
+  void _stopDrag() {
+    _autoScroll?.cancel();
+    _autoScroll = null;
+    _dragStart = null;
+    _dragPosition = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _scheduleRefresh();
+    final base = TerminalThemes.defaultTheme;
+    final theme = TerminalTheme(
+      cursor: widget.color,
+      selection: const Color(0x665bafaa),
+      foreground: widget.color,
+      background: Colors.transparent,
+      black: base.black,
+      red: base.red,
+      green: base.green,
+      yellow: base.yellow,
+      blue: base.blue,
+      magenta: base.magenta,
+      cyan: base.cyan,
+      white: base.white,
+      brightBlack: base.brightBlack,
+      brightRed: base.brightRed,
+      brightGreen: base.brightGreen,
+      brightYellow: base.brightYellow,
+      brightBlue: base.brightBlue,
+      brightMagenta: base.brightMagenta,
+      brightCyan: base.brightCyan,
+      brightWhite: base.brightWhite,
+      searchHitBackground: base.searchHitBackground,
+      searchHitBackgroundCurrent: base.searchHitBackgroundCurrent,
+      searchHitForeground: base.searchHitForeground,
+    );
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPressStart: _mark,
+      onPanStart: _panStart,
+      onPanUpdate: (details) {
+        if (_dragStart == null) {
+          _scrollBy(-details.delta.dy);
+        } else {
+          _dragPosition = details.globalPosition;
+          _moveMarker();
+        }
+      },
+      onPanEnd: (_) => _stopDrag(),
+      onPanCancel: _stopDrag,
+      child: ClipRect(
+        child: CustomPaint(
+          foregroundPainter: _MarkerPainter(
+            _repaint,
+            () => _markerPosition(_start),
+            () => _markerPosition(_end),
+          ),
+          child: IgnorePointer(
+            child: TerminalView(
+              _terminal,
+              key: _view,
+              controller: _highlight,
+              scrollController: _scroll,
+              padding: EdgeInsets.zero,
+              backgroundOpacity: 0,
+              autoResize: widget.resize,
+              readOnly: true,
+              hardwareKeyboardOnly: true,
+              simulateScroll: false,
+              scrollOnInput: false,
+              theme: theme,
+              textStyle: const TerminalStyle(fontSize: 13),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MarkerPainter extends CustomPainter {
+  _MarkerPainter(Listenable listen, this.start, this.end)
+    : super(repaint: listen);
+
+  final Offset? Function() start;
+  final Offset? Function() end;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    void corner(Offset? position, Color color, double direction) {
+      if (position == null) return;
+      final point = Offset(
+        position.dx.clamp(2, (size.width - 2).clamp(2, double.infinity)),
+        position.dy,
+      );
+      final paint = Paint()
+        ..color = color
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round;
+      final horizontal = point.dx + 8 * direction;
+      canvas.drawLine(
+        point,
+        Offset(horizontal.clamp(1, size.width), point.dy),
+        paint,
+      );
+      canvas.drawLine(point, point.translate(0, -9), paint);
+    }
+
+    corner(start(), scrollGreen, 1);
+    corner(end(), scrollPink, -1);
+  }
+
+  @override
+  bool shouldRepaint(_MarkerPainter oldDelegate) => true;
+}

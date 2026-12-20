@@ -70,6 +70,10 @@ class BackgroundSession {
   final TabKind kind;
   final DownloadStorage downloadStorage;
   final KnownHosts knownHosts;
+  final bool keysOnly;
+  final String? tmuxSession;
+  int _width = 80;
+  int _height = 24;
   Completer<bool>? _hostKeyCompleter;
   HostKeyRequestEvent? _hostKeyRequest;
   int _hostKeyCounter = 0;
@@ -137,6 +141,8 @@ class BackgroundSession {
     this.connectionType = ConnectionType.iroh,
     this.kind = TabKind.terminal,
     this.endpointId,
+    this.keysOnly = false,
+    this.tmuxSession,
     this.relayUrls = const [],
     this.extraRelayUrls = const [],
     this.sshHost,
@@ -168,16 +174,20 @@ class BackgroundSession {
         connectionType == ConnectionType.ssh ? (sshPort ?? 22) : port;
     _sendStatus('Connecting to $connectHost:$connectPort...');
 
+    final generation = ++_connectionGeneration;
     try {
+      final tmux = tmuxSession;
+      if (tmux != null && !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(tmux)) {
+        throw const FormatException('Укажите имя существующей сессии tmux.');
+      }
       _sendStatus('Authenticating...');
-      final generation = _connectionGeneration;
-      _client = await connectAuthenticatedSsh(
+      final client = await connectAuthenticatedSsh(
         host: connectHost,
         port: connectPort,
         username: username,
         identities: identities,
-        // Iroh authenticates its endpoint; direct SSH must verify the host key.
-        onVerifyHostKey: connectionType == ConnectionType.ssh
+        keysOnly: keysOnly,
+        onVerifyHostKey: keysOnly || connectionType == ConnectionType.ssh
             ? verifyHostKey
             : null,
         onPasswordRequest: () => _requestAuth('Password: ', echo: false),
@@ -204,6 +214,11 @@ class BackgroundSession {
           _client = client;
         },
       );
+      if (generation != _connectionGeneration) {
+        client.close();
+        return;
+      }
+      _client = client;
 
       if (kind == TabKind.files) {
         // Open an SFTP channel over the same authenticated connection instead
@@ -212,9 +227,16 @@ class BackgroundSession {
         state = SessionState.connected;
         _sendShellReady();
       } else {
-        _session = await _client!.shell(
-          pty: SSHPtyConfig(width: 80, height: 24),
-        );
+        final pty = SSHPtyConfig(width: _width, height: _height);
+        final session = tmux == null
+            ? await client.shell(pty: pty)
+            : await client.execute("exec tmux attach-session -t '=$tmux'", pty: pty);
+        if (generation != _connectionGeneration) {
+          session.close();
+          return;
+        }
+        _session = session;
+        session.resizeTerminal(_width, _height);
 
         state = SessionState.connected;
         _sendShellReady();
@@ -229,19 +251,30 @@ class BackgroundSession {
           _stderrFlushTimer ??= Timer(_batchDuration, _flushStderr);
         });
 
-        _session!.done.then((_) {
-          disconnect(reason: 'Session ended');
+        session.done.then((_) {
+          if (generation != _connectionGeneration) return;
+          _flushStdout();
+          _flushStderr();
+          final exitCode = session.exitCode;
+          disconnect(reason: tmux != null && exitCode != null && exitCode != 0
+              ? 'Не удалось присоединиться к tmux (код $exitCode).'
+              : exitCode == null ? 'Соединение прервано.' : 'Сессия закрыта.');
         });
       }
     } catch (e) {
+      if (generation != _connectionGeneration) return;
       _client?.close();
       _cancelHostKeyRequest();
       final errorMsg = '\r\nError: $e\r\n';
       final bytes = utf8.encode(errorMsg);
       replayBuffer.write(bytes);
       _forwardOutput(bytes);
-      state = SessionState.disconnected;
       _sendError(e.toString());
+      if (keysOnly) {
+        await disconnect(reason: e.toString());
+      } else {
+        state = SessionState.disconnected;
+      }
     }
   }
 
@@ -249,7 +282,7 @@ class BackgroundSession {
   Future<bool> verifyHostKey(String type, List<int> fingerprint) async {
     final generation = _connectionGeneration;
     final accepted = await knownHosts.verify(
-      host: sshHost!,
+      host: sshHost ?? "iroh-${endpointId!}",
       port: sshPort ?? 22,
       keyType: type,
       fingerprint: fingerprint,
@@ -773,6 +806,8 @@ class BackgroundSession {
   }
 
   void handleResize(int width, int height) {
+    _width = width;
+    _height = height;
     if (connectionType == ConnectionType.local) {
       _pty?.resize(height, width);
     } else {

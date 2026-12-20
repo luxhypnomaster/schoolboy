@@ -47,6 +47,9 @@ class ConnectCommand extends ServiceCommand {
   final ConnectionType connectionType;
   final TabKind kind;
   final String? endpointId;
+  final bool keysOnly;
+  final String? tmuxSession;
+  final String? connectRequest;
   final String username;
   final String displayName;
   final List<String> keyNames;
@@ -61,6 +64,9 @@ class ConnectCommand extends ServiceCommand {
     this.connectionType = ConnectionType.iroh,
     this.kind = TabKind.terminal,
     this.endpointId,
+    this.keysOnly = false,
+    this.tmuxSession,
+    this.connectRequest,
     required this.username,
     required this.displayName,
     required this.keyNames,
@@ -79,6 +85,9 @@ class ConnectCommand extends ServiceCommand {
         'kind': kind.name,
         if (endpointId != null) 'endpointId': endpointId,
         'username': username,
+        if (keysOnly) 'keysOnly': true,
+        if (tmuxSession != null) 'tmuxSession': tmuxSession,
+        if (connectRequest != null) 'connectRequest': connectRequest,
         'displayName': displayName,
         'keyNames': keyNames,
         if (identityIds != null) 'identityIds': identityIds,
@@ -93,6 +102,9 @@ class ConnectCommand extends ServiceCommand {
         connectionType: _parseConnectionType(json['connectionType'] as String?),
         kind: TabKind.parse(json['kind'] as String?),
         endpointId: json['endpointId'] as String?,
+        keysOnly: json['keysOnly'] == true,
+        tmuxSession: json['tmuxSession'] as String?,
+        connectRequest: json['connectRequest'] as String?,
         username: json['username'] as String,
         displayName: json['displayName'] as String,
         keyNames: (json['keyNames'] as List).cast<String>(),
@@ -550,6 +562,7 @@ sealed class ServiceEvent {
 }
 
 class ConnectedEvent extends ServiceEvent {
+  final String? connectRequest;
   final String sessionId;
   final String displayName;
   final String username;
@@ -566,10 +579,12 @@ class ConnectedEvent extends ServiceEvent {
     this.connectionType = ConnectionType.iroh,
     this.kind = TabKind.terminal,
     this.host,
+    this.connectRequest,
   });
 
   @override
   Map<String, dynamic> toJson() => {
+        if (connectRequest != null) 'connectRequest': connectRequest,
         'type': 'connected',
         'sessionId': sessionId,
         'displayName': displayName,
@@ -581,6 +596,7 @@ class ConnectedEvent extends ServiceEvent {
       };
 
   factory ConnectedEvent.fromJson(Map<String, dynamic> json) => ConnectedEvent(
+        connectRequest: json['connectRequest'] as String?,
         sessionId: json['sessionId'] as String,
         displayName: json['displayName'] as String,
         username: json['username'] as String,
@@ -738,19 +754,22 @@ class AuthPromptEvent extends ServiceEvent {
 }
 
 class ErrorEvent extends ServiceEvent {
+  final String? connectRequest;
   final String? sessionId;
   final String message;
 
-  ErrorEvent({this.sessionId, required this.message});
+  ErrorEvent({this.sessionId, this.connectRequest, required this.message});
 
   @override
   Map<String, dynamic> toJson() => {
+        if (connectRequest != null) 'connectRequest': connectRequest,
         'type': 'error',
         if (sessionId != null) 'sessionId': sessionId,
         'message': message,
       };
 
   factory ErrorEvent.fromJson(Map<String, dynamic> json) => ErrorEvent(
+        connectRequest: json['connectRequest'] as String?,
         sessionId: json['sessionId'] as String?,
         message: json['message'] as String,
       );

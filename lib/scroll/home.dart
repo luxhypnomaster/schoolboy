@@ -1,0 +1,1097 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:xterm/xterm.dart';
+
+import '../models/connection_type.dart';
+import '../models/ssh_session_info.dart';
+import '../models/tab_kind.dart';
+import '../screens/connect_screen.dart';
+import '../screens/sessions_screen.dart';
+import '../services/connection_storage.dart';
+import '../services/session_messages.dart';
+import '../widgets/terminal_tab.dart';
+import 'android_bridge.dart';
+import 'preferences.dart';
+import 'terminal_view.dart';
+import 'text_buffer.dart';
+
+class ScrollHome extends StatefulWidget {
+  const ScrollHome({super.key, this.existing = const []});
+
+  final List<SshSessionInfo> existing;
+
+  @override
+  State<ScrollHome> createState() => _ScrollHomeState();
+}
+
+class _ScrollHomeState extends State<ScrollHome> {
+  final _viewport = GlobalKey<ScrollTerminalState>();
+  final _draft = TextEditingController();
+  ScrollPreferences? _preferences;
+  SshSessionInfo? _session;
+  SavedConnection? _profile;
+  String? _noticeText;
+  bool _ready = false;
+  bool _connecting = false;
+  bool _profileRoute = false;
+  bool _floating = false;
+  bool _expanded = true;
+  bool _gesturing = false;
+  bool _selecting = false;
+  bool _editorOpen = false;
+  bool _resumeFloating = false;
+  bool _clipboardBusy = false;
+  double _width = 1;
+  double _layoutScreenHeight = 600;
+  Timer? _noticeTimer;
+  Timer? _retry;
+  Timer? _stable;
+  Timer? _resizeTimer;
+  int _retries = 0;
+  ScrollReport? _report;
+  List<String>? _fragments;
+  int _fragment = -1;
+
+  ScrollPreferences get _prefs => _preferences!;
+  String get _status => _ready
+      ? 'Подключён'
+      : _connecting || _retry != null
+      ? 'Переподключение'
+      : 'Отключён';
+
+  @override
+  void initState() {
+    super.initState();
+    ScrollAndroid.listen(_onAndroid);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initialize());
+  }
+
+  Future<void> _initialize() async {
+    try {
+      final preferences = await ScrollPreferences.load();
+      final profiles = await ConnectionStorage.instance.list();
+      if (!mounted) return;
+      final profile = profiles
+          .where((item) => item.target == preferences.target)
+          .firstOrNull;
+      final existing = widget.existing
+          .where(
+            (item) =>
+                item.kind == TabKind.terminal &&
+                item.displayName == preferences.target,
+          )
+          .firstOrNull;
+      setState(() {
+        _preferences = preferences;
+        _profile = profile;
+        _session = existing;
+        _connecting = existing != null;
+      });
+      if (profile == null) {
+        await _connections();
+      } else {
+        if (preferences.floating && await ScrollAndroid.canFloat()) {
+          await _showFloating();
+        }
+        if (existing == null && !preferences.disconnected) {
+          await _connectSaved();
+        }
+      }
+      await _receiveSharedFile();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _preferences ??= ScrollPreferences());
+      _notice('Не удалось восстановить профиль: $error');
+    }
+  }
+
+  Future<dynamic> _onAndroid(MethodCall call) async {
+    switch (call.method) {
+      case 'metricsChanged':
+        if (_floating) await _resize();
+      case 'showScroll':
+        if (_floating) await _setExpanded(true);
+      case 'shownActivity':
+        if (mounted && _floating) setState(() => _floating = false);
+      case 'sharedFile':
+        if (_preferences != null) await _receiveSharedFile();
+      case 'fileError':
+        _notice(call.arguments?.toString() ?? 'Ошибка импорта.');
+    }
+  }
+
+  @override
+  void dispose() {
+    _noticeTimer?.cancel();
+    _retry?.cancel();
+    _stable?.cancel();
+    _resizeTimer?.cancel();
+    _draft.dispose();
+    ScrollAndroid.listen((_) async => null);
+    super.dispose();
+  }
+
+  void _save() {
+    unawaited(
+      _prefs.save().catchError((Object error) {
+        _notice('Не удалось сохранить настройки: $error');
+      }),
+    );
+  }
+
+  void _notice(String value) {
+    if (!mounted) return;
+    _noticeTimer?.cancel();
+    setState(() => _noticeText = value);
+    _noticeTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _noticeText = null);
+    });
+  }
+
+  Future<void> _showFloating({bool request = false}) async {
+    if (_floating || !mounted) return;
+    try {
+      final allowed = request
+          ? await ScrollAndroid.requestFloat()
+          : await ScrollAndroid.canFloat();
+      if (!mounted) return;
+      if (!allowed) {
+        if (request) {
+          _notice(
+            'Откройте настройки, чтобы повторно разрешить плавающий режим.',
+          );
+        }
+        return;
+      }
+      _layoutScreenHeight = MediaQuery.sizeOf(context).height;
+      setState(() {
+        _floating = true;
+        _expanded = true;
+        _width = 1;
+      });
+      await _resize();
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      setState(() => _floating = false);
+      _notice(error.message ?? 'Плавающее окно недоступно.');
+    }
+  }
+
+  Future<void> _hideFloating() async {
+    if (!_floating) return;
+    await ScrollAndroid.focus(false);
+    await ScrollAndroid.hide();
+    if (mounted) setState(() => _floating = false);
+  }
+
+  Future<void> _resize() async {
+    if (!_floating) return;
+    await ScrollAndroid.window(
+      width: _width,
+      height: _prefs.height,
+      edgeY: _prefs.edgeY,
+      edgeAnchor: !_expanded,
+    );
+  }
+
+  void _scheduleResize() {
+    _resizeTimer ??= Timer(const Duration(milliseconds: 16), () async {
+      _resizeTimer = null;
+      try {
+        await _resize();
+      } on PlatformException catch (error) {
+        _notice(error.message ?? 'Изменение размера недоступно.');
+      }
+    });
+  }
+
+  Future<void> _setExpanded(bool expanded) async {
+    if (!expanded) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      await ScrollAndroid.focus(false);
+    }
+    if (!mounted) return;
+    setState(() {
+      _expanded = expanded;
+      _width = expanded ? 1 : .045;
+      _gesturing = false;
+    });
+    await _resize();
+  }
+
+  Future<void> _connections() async {
+    if (_profileRoute || !mounted) return;
+    final restore = _floating;
+    _profileRoute = true;
+    try {
+      await _hideFloating();
+      if (!mounted) return;
+      final result = await Navigator.of(context).push<SshSessionInfo>(
+        MaterialPageRoute(
+          builder: (_) => ConnectScreen(
+            returnResult: true,
+            scrollTmux: _prefs.tmux,
+            onTmuxChanged: (value) => _prefs.tmux = value,
+            reusableSession: _ready ? _session : null,
+            existingSessions: [?_session],
+          ),
+        ),
+      );
+      if (!mounted) return;
+      if (result != null &&
+          (result.kind == TabKind.files ||
+              result.connectionType == ConnectionType.local)) {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => SessionsScreen(existingSessions: [result]),
+          ),
+        );
+      } else if (result != null && result.sessionId != _session?.sessionId) {
+        _accept(result, switchProfile: true);
+        return;
+      }
+      if (restore && _prefs.floating) await _showFloating();
+    } finally {
+      _profileRoute = false;
+    }
+  }
+
+  Future<void> _connectSaved() async {
+    if (_profile == null || _profileRoute || _connecting || _ready || !mounted) {
+      return;
+    }
+    _profileRoute = true;
+    setState(() => _connecting = true);
+    try {
+      final result = await Navigator.of(context).push<SshSessionInfo>(
+        PageRouteBuilder(
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          opaque: false,
+          pageBuilder: (_, _, _) => ConnectScreen(
+            returnResult: true,
+            scrollTmux: _prefs.tmux,
+            autoProfile: _profile,
+            quiet: true,
+          ),
+        ),
+      );
+      if (!mounted) return;
+      if (result != null) {
+        _accept(result);
+      } else {
+        setState(() => _connecting = false);
+        _notice(
+          'Повторное подключение не удалось. Откройте «Подключения» для диагностики.',
+        );
+        _scheduleRetry();
+      }
+    } finally {
+      _profileRoute = false;
+    }
+  }
+
+  void _accept(SshSessionInfo session, {bool switchProfile = false}) {
+    final old = _session;
+    _retry?.cancel();
+    _retry = null;
+    if (old != null && old.sessionId != session.sessionId) {
+      FlutterForegroundTask.sendDataToTask(
+        DisconnectCommand(sessionId: old.sessionId).encode(),
+      );
+    }
+    if (switchProfile) {
+      _viewport.currentState?.clearSelection();
+      if (_prefs.target != null && _prefs.target != session.displayName) {
+        _draft.clear();
+        _report = null;
+        _fragments = null;
+      }
+      _retries = 0;
+    }
+    setState(() {
+      _session = session;
+      _ready = false;
+      _connecting = true;
+      _selecting = false;
+      _prefs.disconnected = false;
+    });
+  }
+
+  Future<void> _onReady(SshSessionInfo session) async {
+    if (!mounted || _session?.sessionId != session.sessionId) return;
+    _retry?.cancel();
+    setState(() {
+      _ready = true;
+      _connecting = false;
+      _retry = null;
+      _prefs.target = session.displayName;
+      _prefs.disconnected = false;
+    });
+    _save();
+    _stable?.cancel();
+    _stable = Timer(const Duration(seconds: 30), () => _retries = 0);
+    final list = await ConnectionStorage.instance.list();
+    if (!mounted || _session?.sessionId != session.sessionId) return;
+    _profile = list
+        .where((item) => item.target == session.displayName)
+        .firstOrNull;
+    if (_prefs.floating && !_floating && !_profileRoute) {
+      await _showFloating(request: true);
+    }
+  }
+
+  void _onClosed(SshSessionInfo session, String reason, {bool error = false}) {
+    if (!mounted ||
+        session.sessionId != _session?.sessionId ||
+        _prefs.disconnected) {
+      return;
+    }
+    setState(() {
+      _ready = false;
+      _connecting = false;
+    });
+    _stable?.cancel();
+    _notice(reason);
+    final lower = reason.toLowerCase();
+    if ((!error && reason == 'Соединение прервано.') ||
+        lower.contains('socketexception') ||
+        lower.contains('connection reset') ||
+        lower.contains('timed out') ||
+        lower.contains('connection closed')) {
+      _scheduleRetry();
+    }
+  }
+
+  void _scheduleRetry() {
+    if (_retry != null ||
+        _prefs.disconnected ||
+        _profile == null ||
+        _retries >= 3) {
+      return;
+    }
+    final seconds = [2, 5, 12][_retries++];
+    setState(() {
+      _retry = Timer(Duration(seconds: seconds), () {
+        _retry = null;
+        if (mounted) unawaited(_connectSaved());
+      });
+    });
+  }
+
+  Future<void> _power() async {
+    if (_ready || _connecting || _retry != null) {
+      _retry?.cancel();
+      if (_session case final active?) {
+        FlutterForegroundTask.sendDataToTask(
+          DisconnectCommand(sessionId: active.sessionId).encode(),
+        );
+      }
+      setState(() {
+        _ready = false;
+        _connecting = false;
+        _retry = null;
+        _prefs.disconnected = true;
+      });
+      _save();
+    } else {
+      _prefs.disconnected = false;
+      _retries = 0;
+      _save();
+      if (_profile != null) {
+        await _connectSaved();
+      } else {
+        await _connections();
+      }
+    }
+  }
+
+  Future<void> _settings() async {
+    final wasFloating = _floating;
+    await _hideFloating();
+    if (!mounted) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.hub_outlined),
+                title: const Text('Подключения'),
+                onTap: () => Navigator.pop(context, 'connections'),
+              ),
+              if (_session case final active?)
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('Диагностика подключения'),
+                  onTap: () async {
+                    await showDialog<void>(
+                      context: context,
+                      builder: (_) => ConnectionInfoDialog(session: active),
+                    );
+                  },
+                ),
+              ListTile(
+                title: const Text('Цвет терминала'),
+                trailing: SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(
+                      value: false,
+                      icon: Icon(Icons.circle, color: scrollGreen),
+                      label: Text('Зелёный'),
+                    ),
+                    ButtonSegment(
+                      value: true,
+                      icon: Icon(Icons.circle, color: scrollPink),
+                      label: Text('Фуксия'),
+                    ),
+                  ],
+                  selected: {_prefs.pink},
+                  onSelectionChanged: (value) =>
+                      update(() => _prefs.pink = value.single),
+                ),
+              ),
+              ListTile(
+                title: Text(
+                  'Лимит фрагмента — ${_prefs.clipBytes ~/ 1024} КиБ',
+                ),
+                subtitle: Slider(
+                  value: (_prefs.clipBytes ~/ 1024).toDouble(),
+                  min: 16,
+                  max: 384,
+                  divisions: 23,
+                  onChanged: (value) =>
+                      update(() => _prefs.clipBytes = value.round() * 1024),
+                ),
+              ),
+              SwitchListTile(
+                title: const Text('Плавающий режим'),
+                value: _prefs.floating,
+                onChanged: (value) => update(() => _prefs.floating = value),
+              ),
+              ListTile(
+                leading: const Icon(Icons.close),
+                title: const Text('Закрыть плавающее окно'),
+                onTap: () => Navigator.pop(context, 'close'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _save();
+    setState(() {});
+    if (action == 'connections') await _connections();
+    if (_prefs.floating &&
+        action != 'close' &&
+        (wasFloating || action != 'connections')) {
+      await _showFloating(request: true);
+    }
+  }
+
+  Future<T> _withClipboard<T>(Future<T> Function() operation) async {
+    if (_floating) {
+      await ScrollAndroid.focus(true);
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+    }
+    try {
+      return await operation();
+    } finally {
+      if (_floating && !_editorOpen) await ScrollAndroid.focus(false);
+    }
+  }
+
+  void _appendDraft(String text) {
+    final value = _draft.text + text;
+    if (value.length > ScrollDraft.byteLimit) {
+      _notice('Черновик превышает 8 МиБ.');
+      return;
+    }
+    _draft.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+  }
+
+  Future<void> _paste([Terminal? terminal]) async {
+    try {
+      final value = await _withClipboard(
+        () => Clipboard.getData(Clipboard.kTextPlain),
+      );
+      if (!mounted) return;
+      if (value?.text case final text? when text.isNotEmpty) {
+        _appendDraft(text);
+        if (!_editorOpen) await _editDraft(terminal);
+      } else {
+        _notice('Буфер обмена пуст или недоступен. Импортируйте TXT/MD.');
+      }
+    } on PlatformException catch (error) {
+      _notice(error.message ?? 'Буфер недоступен. Импортируйте TXT/MD.');
+    }
+  }
+
+  Future<void> _receiveSharedFile() async {
+    final path = await ScrollAndroid.takeSharedFile();
+    if (path == null) return;
+    await _appendFile(File(path));
+    if (mounted && !_editorOpen && !_profileRoute) await _editDraft();
+  }
+
+  Future<void> _appendFile(File file) async {
+    try {
+      final text = await ScrollDraft.read(file);
+      if (mounted) _appendDraft(text);
+    } catch (error) {
+      _notice('Не удалось импортировать UTF-8: $error');
+    } finally {
+      await file.delete().catchError((Object _) => file);
+    }
+  }
+
+  Future<void> _import() async {
+    try {
+      await _hideFloating();
+      final file = await ScrollAndroid.importFile();
+      if (file != null) await _appendFile(file);
+    } on PlatformException catch (error) {
+      _notice(error.message ?? 'Не удалось открыть файл.');
+    }
+  }
+
+  Future<void> _editDraft([Terminal? terminal]) async {
+    if (_editorOpen || !mounted) return;
+    _editorOpen = true;
+    _resumeFloating = _floating;
+    if (_floating) await ScrollAndroid.focus(true);
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Поручение'),
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        content: SizedBox(
+          width: 580,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _draft,
+                maxLines: 4,
+                minLines: 2,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                decoration: const InputDecoration(
+                  hintText: 'Введите текст или добавьте фрагменты',
+                ),
+              ),
+              ListenableBuilder(
+                listenable: _draft,
+                builder: (_, _) => Text('${_draft.text.runes.length} симв.'),
+              ),
+              Wrap(
+                children: [
+                  TextButton(
+                    onPressed: () => _paste(terminal),
+                    child: const Text('Добавить из буфера'),
+                  ),
+                  TextButton(
+                    onPressed: _import,
+                    child: const Text('Импорт TXT/MD'),
+                  ),
+                  TextButton(
+                    onPressed: _draft.clear,
+                    child: const Text('Очистить'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Готово'),
+          ),
+          if (_ready && terminal != null)
+            FilledButton(
+              onPressed: () {
+                if (_sendDraft(terminal)) Navigator.pop(context);
+              },
+              child: const Text('Вставить в Pi'),
+            ),
+        ],
+      ),
+    );
+    _editorOpen = false;
+    if (_floating) await ScrollAndroid.focus(false);
+    if (mounted && _resumeFloating && _prefs.floating) await _showFloating();
+  }
+
+  bool _sendDraft(Terminal terminal) {
+    if (!_ready || _session == null) return false;
+    if (_draft.text.isEmpty) return true;
+    try {
+      final text = ScrollDraft.prepare(
+        _draft.text,
+        bracketed: terminal.bracketedPasteMode,
+      );
+      terminal.paste(text);
+      _draft.clear();
+      _notice('Текст передан в терминал. Enter отправляется отдельно.');
+      return true;
+    } on FormatException catch (error) {
+      _notice(error.message.toString());
+      return false;
+    }
+  }
+
+  void _enter(Terminal? terminal) {
+    if (!_ready || terminal == null) return;
+    if (_draft.text.isNotEmpty) {
+      _sendDraft(terminal);
+    } else {
+      terminal.keyInput(TerminalKey.enter);
+    }
+  }
+
+  Future<void> _copySelection() async {
+    final text = _viewport.currentState?.selectedText();
+    if (text == null || text.isEmpty) {
+      _notice('Отметьте оба конца диапазона или выберите «До конца».');
+      return;
+    }
+    final report = ScrollReport(text);
+    final fragments = report.fragments(_prefs.clipBytes);
+    _viewport.currentState?.clearSelection();
+    setState(() {
+      _report = report;
+      _fragments = fragments;
+      _fragment = -1;
+    });
+    if (fragments.length == 1) {
+      if (await _copyPart(0) && mounted) setState(() => _fragments = null);
+    }
+  }
+
+  Future<bool> _copyPart(int index) async {
+    if (_clipboardBusy) return false;
+    final text = _fragments?[index];
+    if (text == null) return false;
+    _clipboardBusy = true;
+    try {
+      await _withClipboard(() async {
+        await Clipboard.setData(ClipboardData(text: text));
+        final copy = await Clipboard.getData(Clipboard.kTextPlain);
+        if (copy?.text != text) {
+          throw const FormatException('Запись фрагмента не подтверждена.');
+        }
+      });
+      if (mounted) {
+        setState(() => _fragment = index);
+        if (index + 1 == _fragments?.length) {
+          _notice('Все фрагменты скопированы.');
+        }
+      }
+      return true;
+    } catch (_) {
+      _notice('Копирование не подтверждено. Повторите или воспользуйтесь TXT.');
+      return false;
+    } finally {
+      _clipboardBusy = false;
+    }
+  }
+
+  Future<void> _export({required bool share}) async {
+    final report = _report;
+    if (report == null) return;
+    final restore = _floating;
+    try {
+      await _hideFloating();
+      final cache = await getTemporaryDirectory();
+      final dir = Directory('${cache.path}/scroll-exports');
+      await dir.create(recursive: true);
+      final file = File(
+        '${dir.path}/scroll-${DateTime.now().millisecondsSinceEpoch}.txt',
+      );
+      await report.write(file);
+      await ScrollAndroid.exportFile(file, share: share);
+      if (!share) await file.delete();
+    } catch (error) {
+      _notice('Не удалось экспортировать текст: $error');
+    } finally {
+      if (restore && !share && mounted) await _showFloating();
+    }
+  }
+
+  Future<void> _reportMenu() async {
+    if (_report == null) {
+      _notice('Поставьте метки начала и конца долгими нажатиями в терминале.');
+      return;
+    }
+    final action = await showMenu<String>(
+      context: context,
+      position: const RelativeRect.fromLTRB(12, 72, 12, 12),
+      items: const [
+        PopupMenuItem(value: 'parts', child: Text('Показать фрагменты')),
+        PopupMenuItem(value: 'file', child: Text('Сохранить TXT')),
+        PopupMenuItem(value: 'share', child: Text('Поделиться TXT')),
+      ],
+    );
+    switch (action) {
+      case 'parts':
+        setState(() {
+          _fragments = _report!.fragments(_prefs.clipBytes);
+          _fragment = -1;
+        });
+      case 'file':
+        await _export(share: false);
+      case 'share':
+        await _export(share: true);
+    }
+  }
+
+  Widget _control(
+    String label,
+    VoidCallback? onTap, {
+    VoidCallback? onLongPress,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 2),
+    child: OutlinedButton(
+      onPressed: onTap,
+      onLongPress: onLongPress,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: Colors.white,
+        backgroundColor: const Color(0xff293836),
+        disabledBackgroundColor: const Color(0xff1a2524),
+        minimumSize: const Size(38, 42),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        side: const BorderSide(color: Color(0xff4a5b59)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+        textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+      ),
+      child: Text(label, maxLines: 1),
+    ),
+  );
+
+  Widget _toolbar(Terminal? terminal) {
+    final parts = _fragments;
+    final List<Widget> buttons;
+    if (_selecting) {
+      buttons = [
+        _control('Копировать', _copySelection),
+        _control('До конца', () => _viewport.currentState?.selectToEnd()),
+        _control('Отмена', () => _viewport.currentState?.clearSelection()),
+        _control('Вниз', () => _viewport.currentState?.toLive()),
+      ];
+    } else if (parts != null) {
+      final last = _fragment == parts.length - 1;
+      buttons = [
+        if (!last)
+          _control(
+            _fragment < 0 ? 'Копировать первый фрагмент' : 'Следующий фрагмент',
+            () => _copyPart(_fragment + 1),
+          ),
+        _control('${_fragment + 1}/${parts.length}', null),
+        if (_fragment > 0) _control('←', () => _copyPart(_fragment - 1)),
+        if (_fragment >= 0) _control('Повтор', () => _copyPart(_fragment)),
+        _control('TXT', _reportMenu),
+        _control(
+          last ? 'Готово' : 'Отмена',
+          () => setState(() => _fragments = null),
+        ),
+      ];
+    } else {
+      buttons = [
+        _control('Копировать', _reportMenu),
+        _control('Вставить', () => _paste(terminal)),
+        _control('⌨', () => _editDraft(terminal)),
+        _control('Enter', _ready ? () => _enter(terminal) : null),
+        _control(
+          'Esc',
+          _ready ? () => terminal?.keyInput(TerminalKey.escape) : null,
+        ),
+        _control('Ctrl+C', _ready ? () => terminal?.textInput('\x03') : null),
+      ];
+    }
+    return SizedBox(
+      height: 44,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Row(children: buttons),
+      ),
+    );
+  }
+
+  Widget _icon(IconData icon, String label, VoidCallback onTap) => IconButton(
+    onPressed: onTap,
+    tooltip: label,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints.tightFor(width: 42, height: 40),
+    iconSize: 19,
+    icon: Icon(icon),
+  );
+
+  Widget _strip() => Align(
+    alignment: Alignment.centerRight,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _setExpanded(true),
+      onVerticalDragUpdate: (event) {
+        _prefs.edgeY =
+            (_prefs.edgeY + event.delta.dy / max(200, _layoutScreenHeight - 72))
+                .clamp(0, 1);
+        _scheduleResize();
+      },
+      onVerticalDragEnd: (_) => _save(),
+      onHorizontalDragUpdate: (event) {
+        final next = (_width - event.delta.dx / 350).clamp(.045, 1.0);
+        setState(() {
+          _gesturing = true;
+          _width = next;
+        });
+        _scheduleResize();
+      },
+      onHorizontalDragEnd: (event) =>
+          _setExpanded(_width > .24 || (event.primaryVelocity ?? 0) < -250),
+      onHorizontalDragCancel: () => _setExpanded(false),
+      child: Container(
+        alignment: Alignment.centerRight,
+        color: const Color(0x4439ff14),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 3),
+          child: Icon(Icons.chevron_left, size: 12, color: scrollGreen),
+        ),
+      ),
+    ),
+  );
+
+  Widget _chrome(Terminal? terminal) {
+    final showStrip = _floating && !_expanded;
+    final hidePanel = showStrip || (_floating && _gesturing && _width < .74);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(
+          offstage: hidePanel,
+          child: IgnorePointer(
+            ignoring: hidePanel,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Color.fromRGBO(
+                  10,
+                  17,
+                  16,
+                  _floating ? _prefs.opacity : 1,
+                ),
+              ),
+              child: SafeArea(
+                top: !_floating,
+                bottom: !_floating,
+                child: Column(
+                  children: [
+                    GestureDetector(
+                      onHorizontalDragUpdate: _floating
+                          ? (event) {
+                              setState(() {
+                                _gesturing = true;
+                                _width = (_width - event.delta.dx / 350).clamp(
+                                  .045,
+                                  1.0,
+                                );
+                              });
+                              _scheduleResize();
+                            }
+                          : null,
+                      onHorizontalDragEnd: _floating
+                          ? (event) => _setExpanded(
+                              _width > .7 && (event.primaryVelocity ?? 0) < 400,
+                            )
+                          : null,
+                      onHorizontalDragCancel: _floating
+                          ? () => _setExpanded(true)
+                          : null,
+                      child: Row(
+                        children: [
+                          _icon(
+                            Icons.power_settings_new,
+                            'Подключение',
+                            _power,
+                          ),
+                          Expanded(
+                            child: Text(
+                              'Школьник · $_status',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: _ready ? scrollGreen : Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                          _icon(Icons.settings, 'Настройки', _settings),
+                          _icon(
+                            _floating
+                                ? Icons.keyboard_double_arrow_right
+                                : Icons.picture_in_picture_alt,
+                            _floating ? 'Свернуть' : 'Плавающий режим',
+                            () {
+                              if (_floating) {
+                                _setExpanded(false);
+                              } else {
+                                _prefs.floating = true;
+                                _save();
+                                _showFloating(request: true);
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (terminal != null)
+                                  ScrollTerminal(
+                                    key: _viewport,
+                                    terminal: terminal,
+                                    resize: !hidePanel && !_gesturing,
+                                    color: _prefs.pink
+                                        ? scrollPink
+                                        : scrollGreen,
+                                    onSelection: (value) {
+                                      if (mounted && _selecting != value) {
+                                        setState(() => _selecting = value);
+                                      }
+                                    },
+                                    onNotice: _notice,
+                                  )
+                                else
+                                  Center(
+                                    child: TextButton(
+                                      onPressed: _connections,
+                                      child: const Text('Подключения'),
+                                    ),
+                                  ),
+                                if (_noticeText != null)
+                                  Align(
+                                    alignment: Alignment.topCenter,
+                                    child: IgnorePointer(
+                                      child: Container(
+                                        padding: const EdgeInsets.all(6),
+                                        color: const Color(0xf024302e),
+                                        child: Text(
+                                          _noticeText!,
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                if (terminal != null)
+                                  Align(
+                                    alignment: Alignment.bottomRight,
+                                    child: _icon(
+                                      Icons.vertical_align_bottom,
+                                      'Вернуться к текущему выводу',
+                                      () => _viewport.currentState?.toLive(),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (_floating)
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onVerticalDragUpdate: (event) => setState(
+                                () => _prefs.opacity =
+                                    (_prefs.opacity - event.delta.dy / 220)
+                                        .clamp(.08, 1.0),
+                              ),
+                              onVerticalDragEnd: (_) => _save(),
+                              child: const SizedBox(
+                                width: 24,
+                                child: Center(
+                                  child: VerticalDivider(
+                                    width: 4,
+                                    color: Color(0xff68847d),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    _toolbar(terminal),
+                    if (_floating)
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onVerticalDragUpdate: (event) {
+                          setState(
+                            () => _prefs.height =
+                                (_prefs.height +
+                                        event.delta.dy / _layoutScreenHeight)
+                                    .clamp(.24, .88),
+                          );
+                          _scheduleResize();
+                        },
+                        onVerticalDragEnd: (_) => _save(),
+                        child: const SizedBox(
+                          height: 19,
+                          width: 120,
+                          child: Center(
+                            child: SizedBox(
+                              width: 48,
+                              child: Divider(color: Color(0xff68847d)),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (hidePanel) _strip(),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_preferences == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    final session = _session;
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: session == null
+          ? _chrome(null)
+          : TerminalTab(
+              key: ValueKey(session.sessionId),
+              session: session,
+              onDisconnected: () {},
+              scrollBuilder: (_, terminal, _) => _chrome(terminal),
+              onShellReady: () => _onReady(session),
+              onConnectionClosed: (reason) => _onClosed(session, reason),
+              onConnectionError: (reason) =>
+                  _onClosed(session, reason, error: true),
+            ),
+    );
+  }
+}

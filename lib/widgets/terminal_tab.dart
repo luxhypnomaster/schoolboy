@@ -35,6 +35,11 @@ class TerminalTab extends StatefulWidget {
 
   @visibleForTesting
   final bool connectOnInit;
+  final Widget Function(BuildContext, Terminal, Widget)? scrollBuilder;
+  final VoidCallback? onShellReady;
+  final ValueChanged<String>? onConnectionError;
+  final ValueChanged<String>? onConnectionClosed;
+
 
   const TerminalTab({
     super.key,
@@ -43,6 +48,10 @@ class TerminalTab extends StatefulWidget {
     this.fontSize = 14.0,
     this.themeName = 'default',
     this.connectOnInit = true,
+    this.scrollBuilder,
+    this.onShellReady,
+    this.onConnectionError,
+    this.onConnectionClosed,
     this.onScalingChanged,
     this.onVerticalScrollDelta,
   });
@@ -230,18 +239,25 @@ class TerminalTabState extends State<TerminalTab>
           _handleIpcAuthPrompt(event.prompt, event.echo);
         case DisconnectedEvent()
             when event.sessionId == widget.session.sessionId:
+          _shellReady = false;
+          _connected = false;
           _terminal.write('\r\nDisconnected: ${event.reason}\r\n');
+          widget.onConnectionClosed?.call(event.reason);
         // SessionsScreen owns Android disconnect events.
         case StatusEvent() when event.sessionId == widget.session.sessionId:
           _terminal.write('${event.message}\r\n');
         case ErrorEvent() when event.sessionId == widget.session.sessionId:
+          _shellReady = false;
+          _connected = false;
           _terminal.write('\r\nError: ${event.message}\r\n');
+          widget.onConnectionError?.call(event.message);
           if (mounted) {
             setState(() => _authFailed = true);
           }
         case ShellReadyEvent()
             when event.sessionId == widget.session.sessionId:
           _shellReady = true;
+          widget.onShellReady?.call();
         default:
           break;
       }
@@ -685,7 +701,7 @@ class TerminalTabState extends State<TerminalTab>
     super.build(context);
     final mediaQuery = MediaQuery.of(context);
     final keyboardHeight = mediaQuery.viewInsets.bottom;
-    return Stack(
+    final fullScreen = Stack(
       children: [
         TerminalPane(
           key: _paneKey,
@@ -716,6 +732,7 @@ class TerminalTabState extends State<TerminalTab>
           ),
       ],
     );
+    return widget.scrollBuilder?.call(context, _terminal, fullScreen) ?? fullScreen;
   }
 }
 

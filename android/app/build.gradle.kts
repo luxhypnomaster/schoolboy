@@ -51,13 +51,15 @@ android {
     }
 
     signingConfigs {
-        val keystorePath = System.getenv("KEYSTORE_PATH")
-        if (keystorePath != null) {
+        val keystorePath = System.getenv("SCROLL_KEYSTORE_PATH")
+        if (!keystorePath.isNullOrBlank()) {
             create("release") {
                 storeFile = file(keystorePath)
-                storePassword = "android"
-                keyAlias = "release"
-                keyPassword = "android"
+                storeType = "PKCS12"
+                val password = requireNotNull(System.getenv("SCROLL_KEYSTORE_PASSWORD"))
+                storePassword = password
+                keyAlias = "scroll"
+                keyPassword = password
             }
         }
     }
@@ -70,7 +72,7 @@ android {
             signingConfig = if (signingConfigs.names.contains("release")) {
                 signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                null
             }
         }
     }
