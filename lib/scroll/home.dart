@@ -86,7 +86,14 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     ScrollAndroid.listen(_onAndroid);
     _overlayMessages = FlutterOverlayWindow.overlayListener.listen(_onOverlayMessage);
-    if (!widget.overlay) WidgetsBinding.instance.addPostFrameCallback((_) => _initialize());
+    if (widget.overlay) {
+      _preferences = ScrollPreferences();
+      _floating = true;
+      _expanded = false;
+      _width = .045;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _initialize());
+    }
   }
 
   Future<void> _onOverlayMessage(dynamic message) async {
@@ -112,6 +119,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       if (_activationInFlight != null) return;
       _activationInFlight = transaction;
       try {
+      _overlayOwnsPreferences = true;
+      _activationDone = transaction;
+      unawaited(FlutterOverlayWindow.shareData({'scroll': 'activated', 'transaction': transaction}));
       FlutterForegroundTask.initCommunicationPort();
       await _initialize();
       if (_session != null) {
@@ -197,7 +207,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       final profile = profiles
           .where((item) => item.target == preferences.target)
           .firstOrNull;
-      final sessions = widget.overlay ? await _refreshSessions() : widget.existing;
+      final sessions = widget.overlay ? await _refreshSessions().catchError((Object _) => <SshSessionInfo>[]) : widget.existing;
       if (!mounted) return;
       final existing = sessions
           .where(
@@ -213,11 +223,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         _profile = profile;
         _session = existing;
         _connecting = existing != null;
-        if (widget.overlay) {
-          _floating = true;
-          _expanded = false;
-          _width = .045;
-        }
+        if (widget.overlay) _floating = true;
       });
       // An overlay attaches only to an existing session; it must not
       // start a second connection or launch Activity-only profile routes.
@@ -256,7 +262,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   @override
   void didChangeMetrics() {
-    if (widget.overlay && _floating) _scheduleResize();
+    // Overlay view metrics also change when its own window is resized.
+    // Do not feed these changes back into WindowManager.
   }
 
   @override
@@ -332,7 +339,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         if (!waiting.isCompleted) unawaited(FlutterOverlayWindow.shareData(activation));
       });
       try {
-        await FlutterOverlayWindow.shareData(activation);
+        unawaited(FlutterOverlayWindow.shareData(activation));
         await waiting.future.timeout(const Duration(seconds: 5));
       } finally {
         retry.cancel();
@@ -359,7 +366,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       final waiting = _overlayReleased = Completer<void>();
       try {
         _handoffId = DateTime.now().microsecondsSinceEpoch.toString();
-        await FlutterOverlayWindow.shareData({'scroll': 'release', 'transaction': _handoffId});
+        unawaited(FlutterOverlayWindow.shareData({'scroll': 'release', 'transaction': _handoffId}));
         await waiting.future.timeout(const Duration(seconds: 3));
       } on TimeoutException {
         _notice('Overlay не подтвердил освобождение терминала.');
