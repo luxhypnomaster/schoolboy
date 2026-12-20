@@ -44,7 +44,7 @@ concurrency:
 
 jobs:
   build:
-    if: (github.event_name == 'push' && github.ref != 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish_run == '' && !inputs.update_only)
+    if: (github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.publish_run == '' && !inputs.update_only)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -110,8 +110,8 @@ jobs:
   publish:
     if: >-
       always() && !inputs.baseline && !inputs.update_only && github.ref == 'refs/heads/main'
-      && (inputs.publish || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-scroll-0.1.5]')))
-      && (github.event_name == 'push' || inputs.publish_run != '' || (needs.build.result == 'success' &&
+      && (inputs.publish || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-scroll-0.1.6]')))
+      && (inputs.publish_run != '' || (needs.build.result == 'success' &&
            ((inputs.r2 && needs.linux-kit.result == 'success') || (!inputs.r2 && needs.compatibility.result == 'success'))))
     needs: [build, compatibility, linux-kit]
     runs-on: ubuntu-24.04
@@ -120,11 +120,11 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
-      - if: inputs.publish_run != '' || github.event_name == 'push'
+      - if: inputs.publish_run != ''
         name: Check the recorded build and compatibility results
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN: ${{ inputs.publish_run || '50673834513' }}
+          SOURCE_RUN: ${{ inputs.publish_run }}
           R2: ${{ inputs.r2 }}
         run: |
           [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
@@ -139,23 +139,23 @@ jobs:
           name: scroll-arm64
           path: release
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.publish_run || (github.event_name == 'push' && '50673834513') || github.run_id }}
+          run-id: ${{ inputs.publish_run || github.run_id }}
       - name: Download verification reports (legacy runs may bundle them with APK)
         id: verification
-        continue-on-error: ${{ inputs.publish_run != '' || github.event_name == 'push' }}
+        continue-on-error: ${{ inputs.publish_run != '' }}
         uses: actions/download-artifact@v4
         with:
           name: scroll-arm64-verification
           path: release
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.publish_run || (github.event_name == 'push' && '50673834513') || github.run_id }}
+          run-id: ${{ inputs.publish_run || github.run_id }}
       - if: inputs.r2
         uses: actions/download-artifact@v4
         with:
           name: schoolboy-linux
           path: release
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.publish_run || (github.event_name == 'push' && '50673834513') || github.run_id }}
+          run-id: ${{ inputs.publish_run || github.run_id }}
       - name: Publish experimental release
         env:
           R2: ${{ inputs.r2 }}
@@ -168,7 +168,7 @@ jobs:
           apk="scroll-$VERSION_NAME-arm64-v8a.apk"
           [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            test "$source_commit" = 181a2708bafd8db73a87c43f7741963b16dd48a5
+            test "$source_commit" = "$GITHUB_SHA"
           fi
           grep -F "package: name='io.github.luxhypnomaster.scroll' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" release/package.txt
           grep -F "Signer #1 certificate SHA-256 digest: $(cat docs/signing-certificate.sha256)" release/certificate.txt
