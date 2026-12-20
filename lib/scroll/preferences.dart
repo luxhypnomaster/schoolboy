@@ -11,7 +11,7 @@ class ScrollPreferences {
   bool pink = false;
   double height = .5;
   double opacity = .92;
-  double edgeY = .35;
+  double edgeY = .75;
   double fontSize = 10;
   int clipBytes = 192 * 1024;
 
@@ -34,7 +34,7 @@ class ScrollPreferences {
       ..height = (value['height'] as num? ?? .5).toDouble().clamp(.24, .88)
       ..opacity = (value['opacity'] as num? ?? .92).toDouble().clamp(.08, 1)
       ..fontSize = (value['fontSize'] as num? ?? 10).toDouble().clamp(8, 28)
-      ..edgeY = (value['edgeY'] as num? ?? .35).toDouble().clamp(.02, .98)
+      ..edgeY = (value['edgeYLower'] as num? ?? .75).toDouble().clamp(.02, .98)
       ..clipBytes = (value['clipBytes'] as int? ?? 192 * 1024).clamp(
         16384,
         384 * 1024,
@@ -52,7 +52,7 @@ class ScrollPreferences {
       'pink': pink,
       'height': height,
       'opacity': opacity,
-      'edgeY': edgeY,
+      'edgeYLower': edgeY,
       'fontSize': fontSize,
       'clipBytes': clipBytes,
     });
