@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ $EUID == 0 && $# == 1 ]]
+umask 077
+install -d -m 700 /var/log/schoolboy /var/lib/schoolboy/upgrade-backups
+exec > >(tee -a "$(mktemp /var/log/schoolboy/iroh.XXXXXXXX.log)") 2>&1
+exec 9>/run/lock/schoolboy-iroh.lock
+flock -n 9
+cd "$1"
+sha256sum --strict -c SHA256SUMS
+old=/home/schoolboy/.local/bin/iroh-ssh
+keys=/home/schoolboy/.config/iroh-ssh
+[[ -f $old && ! -L $old && -d $keys ]]
+mapfile -t pids < <(pgrep -u schoolboy -x iroh-ssh)
+[[ ${#pids[@]} == 1 ]]
+pid=${pids[0]}
+[[ $(readlink -e /proc/$pid/exe) == "$old" ]]
+grep -q 'session-.*\.scope' /proc/$pid/cgroup
+mapfile -d '' -t args < /proc/$pid/cmdline
+[[ "${args[*]}" == "$old server --persist --key-dir $keys --ssh-port 22" ]]
+vault=$(mktemp -d /var/lib/schoolboy/upgrade-backups/standalone.XXXXXXXX)
+cp -a "$old" "$vault/iroh-ssh"
+tar -cpf "$vault/keys.tar" -C /home/schoolboy/.config iroh-ssh
+snapshot(){ find "$keys" -type f -print0 | sort -z | xargs -0 -r sha256sum; }
+before=$(snapshot)
+identity(){ runuser -u schoolboy -- "$1" info --key-dir "$keys" | grep -oE '@[a-f0-9]{64}' | sort -u; }
+id_before=$(identity "$old")
+[[ -n $id_before ]]
+stage=$(mktemp /home/schoolboy/.local/bin/.iroh.XXXXXXXX)
+install -o schoolboy -g "$(id -gn schoolboy)" -m 755 iroh-ssh "$stage"
+[[ $(identity "$stage") == "$id_before" && $(snapshot) == "$before" ]]
+start(){ runuser -u schoolboy -- bash -c 'cd /home/schoolboy; nohup "$@" </dev/null >>"$HOME/.config/iroh-server.log" 2>&1 &' bash "${args[@]}" 9>&-; }
+stop(){ kill -TERM "$1"; for i in {1..30}; do [[ ! -e /proc/$1 ]] && return 0; sleep 1; done; return 1; }
+armed=0
+cleanup(){ rc=$?; trap - EXIT; rm -f "$stage"; if ((armed)); then
+  echo "Upgrade failed; restoring backup $vault"
+  mapfile -t live < <(pgrep -u schoolboy -x iroh-ssh || true)
+  for p in "${live[@]}"; do [[ $(readlink /proc/$p/exe) == "$old" ]] && stop "$p" || exit 1; done
+  cp -a "$vault/iroh-ssh" "$old"
+  tar -xpf "$vault/keys.tar" -C /home/schoolboy/.config
+  start
+fi; exit "$rc"; }
+trap cleanup EXIT
+stop "$pid"
+armed=1
+mv -f "$stage" "$old"
+start
+sleep 5
+pgrep -u schoolboy -x iroh-ssh >/dev/null
+[[ $(identity "$old") == "$id_before" && $(snapshot) == "$before" ]]
+armed=0
+echo "PASS: Iroh identity and key hashes unchanged; backup $vault"
