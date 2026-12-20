@@ -10,6 +10,45 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         private var lifecycleListenerRegistered = false
     }
+    private var resumed = false
+    private var pendingFileAction: (() -> Unit)? = null
+    private fun withVisibleActivity(result: MethodChannel.Result, action: () -> Unit) {
+        if (resumed) { action(); return }
+        check(pendingFileAction == null) { "Диалог файлов уже ожидает запуска." }
+        pendingFileAction = {
+            try { action() } catch (error: Exception) {
+                result.error("scroll_android", error.message, null)
+            }
+        }
+        try {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+        } catch (error: Exception) {
+            pendingFileAction = null
+            throw error
+        }
+        android.os.Handler(mainLooper).postDelayed({
+            if (pendingFileAction != null) {
+                pendingFileAction = null
+                result.error("scroll_activity_timeout", "Откройте Свиток для файловой операции.", null)
+            }
+        }, 5000)
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        resumed = true
+        val action = pendingFileAction
+        pendingFileAction = null
+        action?.invoke()
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
     private var scrollFiles: ScrollFiles? = null
     private var scrollChannel: MethodChannel? = null
 
@@ -24,10 +63,10 @@ class MainActivity : FlutterFragmentActivity() {
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
-                    "import" -> checkNotNull(scrollFiles).importFile(result)
-                    "export" -> checkNotNull(scrollFiles).exportFile(
+                    "import" -> withVisibleActivity(result) { checkNotNull(scrollFiles).importFile(result) }
+                    "export" -> withVisibleActivity(result) { checkNotNull(scrollFiles).exportFile(
                         checkNotNull(call.argument<String>("path")),
-                        call.argument<Boolean>("share") == true, result)
+                        call.argument<Boolean>("share") == true, result) }
                     "takeSharedFile" -> result.success(scrollFiles?.takeSharedFile())
                     "background" -> result.success(moveTaskToBack(true))
                     else -> result.notImplemented()
