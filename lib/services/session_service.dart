@@ -19,6 +19,7 @@ void startCallback() {
 class SshSessionService extends TaskHandler {
   final Map<String, BackgroundSession> _sessions = {};
   int _sessionCounter = 0;
+  final _uiOwners = <String, String>{};
   final _pendingStarts = <String>{};
 
   /// Per-transfer progress notifications, driven from this (service) isolate.
@@ -48,7 +49,20 @@ class SshSessionService extends TaskHandler {
   void onReceiveData(Object data) {
     if (data is! String) return;
     try {
+      final envelope = jsonDecode(data) as Map<String, dynamic>;
       final command = ServiceCommand.decode(data);
+      final id = envelope['sessionId'] as String?;
+      final owner = envelope['uiOwner'] as String?;
+      if (id != null) {
+        if (command is AttachCommand && owner != null) {
+          if (!_sessions.containsKey(id)) return;
+          _uiOwners[id] = owner;
+        } else if (command is InputCommand || command is ResizeCommand ||
+            command is DetachCommand || command is HistoryCommand) {
+          if (_uiOwners[id] != owner) return;
+          if (command is DetachCommand) _uiOwners.remove(id);
+        }
+      }
       _handleCommand(command);
     } catch (e) {
       _sendToUi(ErrorEvent(message: 'Failed to parse command: $e').encode());
