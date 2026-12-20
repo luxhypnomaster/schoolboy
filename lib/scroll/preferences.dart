@@ -12,7 +12,7 @@ class ScrollPreferences {
   double height = .5;
   double opacity = .92;
   double edgeY = .35;
-  double fontSize = 13;
+  double fontSize = 10;
   int clipBytes = 192 * 1024;
 
   static Future<File> _file() async {
@@ -33,7 +33,7 @@ class ScrollPreferences {
       ..pink = value['pink'] == true
       ..height = (value['height'] as num? ?? .5).toDouble().clamp(.24, .88)
       ..opacity = (value['opacity'] as num? ?? .92).toDouble().clamp(.08, 1)
-      ..fontSize = (value['fontSize'] as num? ?? 13).toDouble().clamp(8, 28)
+      ..fontSize = (value['fontSize'] as num? ?? 10).toDouble().clamp(8, 28)
       ..edgeY = (value['edgeY'] as num? ?? .35).toDouble().clamp(.02, .98)
       ..clipBytes = (value['clipBytes'] as int? ?? 192 * 1024).clamp(
         16384,
