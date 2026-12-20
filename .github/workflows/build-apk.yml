@@ -138,9 +138,18 @@ jobs:
             echo "[Подключение и обновление](https://github.com/$GITHUB_REPOSITORY/blob/$source_commit/README.md)"
             echo "[Протокол испытаний](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/acceptance.md)"
           } > release-notes.md
-          gh release create "$tag" "release/$apk" release/SHA256SUMS release/certificate.txt \
-            release/package.txt release/source-commit.txt --target "$source_commit" --prerelease \
-            --title "Свиток $VERSION_NAME" --notes-file release-notes.md
+          assets=("release/$apk" release/SHA256SUMS release/certificate.txt
+            release/package.txt release/source-commit.txt)
+          if gh release view "$tag" --json isDraft --jq '.isDraft' > release-draft.txt 2>/dev/null; then
+            grep -Fx true release-draft.txt
+            tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)
+            test "$tag_commit" = "$source_commit"
+            gh release upload "$tag" "${assets[@]}"
+            gh release edit "$tag" --draft=false --prerelease --notes-file release-notes.md
+          else
+            gh release create "$tag" "${assets[@]}" --target "$source_commit" --prerelease \
+              --title "Свиток $VERSION_NAME" --notes-file release-notes.md
+          fi
 
   compatibility:
     if: ${{ !inputs.baseline && inputs.publish_run == '' }}
