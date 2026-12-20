@@ -32,7 +32,7 @@ class ScrollHome extends StatefulWidget {
   State<ScrollHome> createState() => _ScrollHomeState();
 }
 
-class _ScrollHomeState extends State<ScrollHome> {
+class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   final _viewport = GlobalKey<ScrollTerminalState>();
   var _terminalTab = GlobalKey<TerminalTabState>();
   Terminal? _history;
@@ -74,6 +74,7 @@ class _ScrollHomeState extends State<ScrollHome> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     ScrollAndroid.listen(_onAndroid);
     WidgetsBinding.instance.addPostFrameCallback((_) => _initialize());
   }
@@ -141,7 +142,15 @@ class _ScrollHomeState extends State<ScrollHome> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!widget.overlay && state == AppLifecycleState.resumed && _floating) {
+      unawaited(_hideFloating());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _noticeTimer?.cancel();
     _retry?.cancel();
     _stable?.cancel();
@@ -202,7 +211,10 @@ class _ScrollHomeState extends State<ScrollHome> {
 
   Future<void> _hideFloating() async {
     if (!_floating) return;
-    await ScrollAndroid.focus(false);
+    if (widget.overlay) {
+      setState(() => _session = null);
+      await WidgetsBinding.instance.endOfFrame;
+    }
     await ScrollAndroid.hide();
     if (mounted) setState(() => _floating = false);
   }
