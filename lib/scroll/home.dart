@@ -1131,6 +1131,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           _setExpanded(_width > .24 || (event.primaryVelocity ?? 0) < -250),
       onHorizontalDragCancel: () => _setExpanded(false),
       child: Container(
+        width: 24,
+        height: 72,
         alignment: Alignment.centerRight,
         color: const Color(0x9939ff14),
         child: const Padding(
@@ -1185,7 +1187,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Widget _chrome(Terminal? terminal) {
-    final showStrip = _floating && !_expanded;
+    final showStrip = widget.overlay && _floating && !_expanded;
     final hidePanel = showStrip;
     return Stack(
       fit: StackFit.expand,
@@ -1415,8 +1417,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     final session = _session;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: session == null || (_floating && !widget.overlay)
-          ? _chrome(null)
+      body: _floating && !widget.overlay
+          ? const ColoredBox(color: Color(0xff0a1110), child: Center(child: Text('Свиток в плавающем режиме')))
+          : session == null ? _chrome(null)
           : TerminalTab(
               key: _terminalTab,
               session: session,
