@@ -21,8 +21,18 @@ Future<void> main() async {
   runApp(const IrohSshApp());
 }
 
+// X-SLAYER starts this entry point in its own Flutter engine.
+@pragma('vm:entry-point')
+Future<void> overlayMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  FlutterForegroundTask.initCommunicationPort();
+  runApp(const IrohSshApp(overlay: true));
+}
+
 class IrohSshApp extends StatefulWidget {
-  const IrohSshApp({super.key});
+  const IrohSshApp({super.key, this.overlay = false});
+
+  final bool overlay;
 
   @override
   State<IrohSshApp> createState() => _IrohSshAppState();
@@ -125,7 +135,7 @@ class _IrohSshAppState extends State<IrohSshApp> {
         brightness: Brightness.dark,
       ),
       home: Platform.isAndroid
-          ? ScrollHome(existing: _existingSessions ?? const [])
+          ? ScrollHome(existing: _existingSessions ?? const [], overlay: widget.overlay)
           : _home(),
     );
   }
