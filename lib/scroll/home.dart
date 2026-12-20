@@ -109,6 +109,27 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           _notice('SSH-сервис не подтвердил управление.');
         }
       }
+    } else if (!widget.overlay && message['scroll'] == 'import') {
+      try {
+        final file = await ScrollAndroid.importFile();
+        if (file != null) {
+          final value = await ScrollDraft.read(file);
+          await file.delete();
+          await FlutterOverlayWindow.shareData({'scroll': 'imported', 'text': value});
+        }
+      } catch (error) {
+        await FlutterOverlayWindow.shareData({'scroll': 'fileError', 'error': error.toString()});
+      }
+    } else if (widget.overlay && message['scroll'] == 'imported') {
+      if (mounted) _appendDraft(message['text'] as String);
+    } else if (!widget.overlay && message['scroll'] == 'export') {
+      try {
+        await ScrollAndroid.exportFile(File(message['path'] as String), share: message['share'] == true);
+      } catch (error) {
+        await FlutterOverlayWindow.shareData({'scroll': 'fileError', 'error': error.toString()});
+      }
+    } else if (widget.overlay && message['scroll'] == 'fileError') {
+      _notice(message['error'].toString());
     } else if (!widget.overlay && message['scroll'] == 'activated') {
       final waiting = _overlayActivated;
       if (waiting != null && !waiting.isCompleted) waiting.complete();
@@ -728,6 +749,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _import() async {
+    if (widget.overlay) {
+      await FlutterOverlayWindow.shareData({'scroll': 'import'});
+      return;
+    }
     try {
       await _hideFloating();
       final file = await ScrollAndroid.importFile();
@@ -886,7 +911,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (report == null) return;
     final restore = _floating;
     try {
-      await _hideFloating();
+      if (!widget.overlay) await _hideFloating();
       final cache = await getTemporaryDirectory();
       final dir = Directory('${cache.path}/scroll-exports');
       await dir.create(recursive: true);
@@ -894,8 +919,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         '${dir.path}/scroll-${DateTime.now().millisecondsSinceEpoch}.txt',
       );
       await report.write(file);
-      await ScrollAndroid.exportFile(file, share: share);
-      if (!share) await file.delete();
+      if (widget.overlay) {
+        await FlutterOverlayWindow.shareData({'scroll': 'export', 'path': file.path, 'share': share});
+      } else {
+        await ScrollAndroid.exportFile(file, share: share);
+        if (!share) await file.delete();
+      }
     } catch (error) {
       _notice('Не удалось экспортировать текст: $error');
     } finally {
