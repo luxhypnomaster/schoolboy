@@ -316,6 +316,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       await _prefs.save();
       if (!mounted) return;
       _layoutScreenHeight = MediaQuery.sizeOf(context).height;
+      await ScrollAndroid.window(width: .045, height: _prefs.height, edgeY: _prefs.edgeY, edgeAnchor: true);
+      if (!mounted) return;
       setState(() {
         _floating = true;
         _expanded = false;
@@ -324,7 +326,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       // Dispose the Activity terminal before the overlay attaches to the session.
       await WidgetsBinding.instance.endOfFrame;
       final waiting = _overlayActivated = Completer<void>();
-      await _resize();
       _handoffId = DateTime.now().microsecondsSinceEpoch.toString();
       final activation = {'scroll': 'activate', 'transaction': _handoffId};
       final retry = Timer.periodic(const Duration(milliseconds: 500), (_) {
@@ -338,10 +339,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       }
       await ScrollAndroid.background();
     } catch (error) {
-      try { await ScrollAndroid.hide(); } catch (_) {}
+      if (mounted) setState(() { _floating = false; _expanded = false; });
       FlutterForegroundTask.initCommunicationPort();
+      try { await ScrollAndroid.hide().timeout(const Duration(seconds: 2)); } catch (_) {}
       if (!mounted) return;
-      setState(() => _floating = false);
       _notice('Плавающее окно недоступно: $error');
     } finally {
       _overlayActivated = null;
