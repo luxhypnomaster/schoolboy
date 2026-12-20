@@ -58,6 +58,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   double _layoutScreenHeight = 600;
   StreamSubscription<dynamic>? _overlayMessages;
   Completer<void>? _overlayReleased;
+  Completer<void>? _overlayActivated;
   Timer? _noticeTimer;
   Timer? _retry;
   Timer? _stable;
@@ -97,6 +98,13 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     } else if (widget.overlay && message['scroll'] == 'activate') {
       FlutterForegroundTask.initCommunicationPort();
       await _initialize();
+      if (_session != null) {
+        await WidgetsBinding.instance.endOfFrame;
+        await FlutterOverlayWindow.shareData({'scroll': 'activated'});
+      }
+    } else if (!widget.overlay && message['scroll'] == 'activated') {
+      final waiting = _overlayActivated;
+      if (waiting != null && !waiting.isCompleted) waiting.complete();
     }
   }
 
@@ -231,13 +239,19 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       });
       // Dispose the Activity terminal before the overlay attaches to the session.
       await WidgetsBinding.instance.endOfFrame;
+      final waiting = _overlayActivated = Completer<void>();
       await _resize();
       await FlutterOverlayWindow.shareData({'scroll': 'activate'});
+      await waiting.future.timeout(const Duration(seconds: 5));
       await ScrollAndroid.background();
-    } on PlatformException catch (error) {
+    } catch (error) {
+      try { await ScrollAndroid.hide(); } catch (_) {}
+      FlutterForegroundTask.initCommunicationPort();
       if (!mounted) return;
       setState(() => _floating = false);
-      _notice(error.message ?? 'Плавающее окно недоступно.');
+      _notice('Плавающее окно недоступно: $error');
+    } finally {
+      _overlayActivated = null;
     }
   }
 
