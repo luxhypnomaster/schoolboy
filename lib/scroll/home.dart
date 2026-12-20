@@ -176,8 +176,8 @@ class _ScrollHomeState extends State<ScrollHome> {
       _layoutScreenHeight = MediaQuery.sizeOf(context).height;
       setState(() {
         _floating = true;
-        _expanded = true;
-        _width = 1;
+        _expanded = false;
+        _width = .045;
       });
       await _resize();
     } on PlatformException catch (error) {
@@ -200,7 +200,7 @@ class _ScrollHomeState extends State<ScrollHome> {
       width: _width,
       height: _prefs.height,
       edgeY: _prefs.edgeY,
-      edgeAnchor: !_expanded && !_gesturing,
+      edgeAnchor: !_expanded,
     );
   }
 
@@ -931,19 +931,18 @@ class _ScrollHomeState extends State<ScrollHome> {
       },
       onVerticalDragEnd: (_) => _save(),
       onHorizontalDragUpdate: (event) {
-        final next = (_width - event.delta.dx / 350).clamp(.045, 1.0);
+        final next = (_width - event.delta.dx / 180).clamp(.045, 1.0);
         setState(() {
           _gesturing = true;
           _width = next;
         });
-        _scheduleResize();
       },
       onHorizontalDragEnd: (event) =>
           _setExpanded(_width > .24 || (event.primaryVelocity ?? 0) < -250),
       onHorizontalDragCancel: () => _setExpanded(false),
       child: Container(
         alignment: Alignment.centerRight,
-        color: const Color(0x4439ff14),
+        color: const Color(0x9939ff14),
         child: const Padding(
           padding: EdgeInsets.symmetric(horizontal: 3),
           child: Icon(Icons.chevron_left, size: 12, color: scrollGreen),
@@ -1033,7 +1032,6 @@ class _ScrollHomeState extends State<ScrollHome> {
                                   1.0,
                                 );
                               });
-                              _scheduleResize();
                             }
                           : null,
                       onHorizontalDragEnd: _floating
