@@ -26,4 +26,9 @@ install -m 755 schoolboy /usr/local/bin/schoolboy
 ln -sfn /usr/local/libexec/schoolboy/schoolboy-pair /usr/local/bin/schoolboy-pair
 install -m 644 schoolboy.desktop /usr/local/share/applications/schoolboy.desktop
 install -m 644 schoolboy.png /usr/local/share/icons/hicolor/512x512/apps/schoolboy.png
+# Replace the known legacy desktop shortcut, without touching account configuration.
+legacy=/home/sulfi/Desktop/Schoolboy.desktop
+if [[ -f "$legacy" && ! -L "$legacy" ]] && id sulfi >/dev/null 2>&1; then
+  install -o sulfi -g "$(id -gn sulfi)" -m 755 schoolboy.desktop "$legacy"
+fi
 printf 'Комплект установлен. Откройте «Школьник» в меню Xfce.\n'
