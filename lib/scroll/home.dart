@@ -136,6 +136,30 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
   }
 
+  Future<List<SshSessionInfo>> _refreshSessions() async {
+    final result = Completer<List<SshSessionInfo>>();
+    void receive(Object data) {
+      if (data is! String) return;
+      try {
+        final event = ServiceEvent.decode(data);
+        if (event is SessionListEvent && !result.isCompleted) {
+          result.complete(event.sessions.map((s) => SshSessionInfo(
+            sessionId: s.sessionId, host: s.host ?? 'localhost',
+            port: s.port, username: s.username, displayName: s.displayName,
+            kind: s.kind, connectionType: s.connectionType,
+          )).toList());
+        }
+      } catch (_) {}
+    }
+    FlutterForegroundTask.addTaskDataCallback(receive);
+    try {
+      FlutterForegroundTask.sendDataToTask(ListSessionsCommand().encode());
+      return await result.future.timeout(const Duration(seconds: 2));
+    } finally {
+      FlutterForegroundTask.removeTaskDataCallback(receive);
+    }
+  }
+
   Future<void> _initialize() async {
     try {
       final preferences = await ScrollPreferences.load();
@@ -144,7 +168,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       final profile = profiles
           .where((item) => item.target == preferences.target)
           .firstOrNull;
-      final existing = widget.existing
+      final sessions = widget.overlay ? await _refreshSessions() : widget.existing;
+      if (!mounted) return;
+      final existing = sessions
           .where(
             (item) =>
                 item.kind == TabKind.terminal &&
