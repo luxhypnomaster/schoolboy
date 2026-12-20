@@ -23,10 +23,6 @@ install -m 755 schoolboy "$stage"
 mv -f "$stage" "$target"
 install -D -m 644 schoolboy.desktop /usr/local/share/applications/schoolboy.desktop
 install -D -m 644 schoolboy.png /usr/local/share/icons/hicolor/512x512/apps/schoolboy.png
-legacy=/home/sulfi/Desktop/Schoolboy.desktop
-if [[ -f $legacy && ! -L $legacy ]] && id sulfi >/dev/null 2>&1; then
-  install -o sulfi -g "$(id -gn sulfi)" -m 755 schoolboy.desktop "$legacy"
-fi
 echo "Launcher updated; backup: $backup"
 helpfile=$(mktemp)
 if ! runuser -u schoolboy -- timeout 15s "$home/.pi/agent/bin/pi" --help > "$helpfile" 2>&1; then
