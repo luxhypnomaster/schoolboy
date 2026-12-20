@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xterm/xterm.dart';
 
@@ -55,6 +56,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   bool _clipboardBusy = false;
   double _width = 1;
   double _layoutScreenHeight = 600;
+  StreamSubscription<dynamic>? _overlayMessages;
+  Completer<void>? _overlayReleased;
   Timer? _noticeTimer;
   Timer? _retry;
   Timer? _stable;
@@ -76,7 +79,25 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     ScrollAndroid.listen(_onAndroid);
+    _overlayMessages = FlutterOverlayWindow.overlayListener.listen(_onOverlayMessage);
     WidgetsBinding.instance.addPostFrameCallback((_) => _initialize());
+  }
+
+  Future<void> _onOverlayMessage(dynamic message) async {
+    if (message is! Map) return;
+    if (widget.overlay && message['scroll'] == 'release') {
+      if (!mounted) return;
+      setState(() { _session = null; _ready = false; });
+      await WidgetsBinding.instance.endOfFrame;
+      await _prefs.save();
+      await FlutterOverlayWindow.shareData({'scroll': 'released'});
+    } else if (!widget.overlay && message['scroll'] == 'released') {
+      final waiting = _overlayReleased;
+      if (waiting != null && !waiting.isCompleted) waiting.complete();
+    } else if (widget.overlay && message['scroll'] == 'activate') {
+      FlutterForegroundTask.initCommunicationPort();
+      await _initialize();
+    }
   }
 
   Future<void> _initialize() async {
@@ -157,6 +178,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _overlayMessages?.cancel();
     _noticeTimer?.cancel();
     _retry?.cancel();
     _stable?.cancel();
@@ -210,6 +232,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       // Dispose the Activity terminal before the overlay attaches to the session.
       await WidgetsBinding.instance.endOfFrame;
       await _resize();
+      await FlutterOverlayWindow.shareData({'scroll': 'activate'});
       await ScrollAndroid.background();
     } on PlatformException catch (error) {
       if (!mounted) return;
@@ -223,6 +246,18 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (widget.overlay) {
       setState(() => _session = null);
       await WidgetsBinding.instance.endOfFrame;
+    }
+    if (!widget.overlay) {
+      final waiting = _overlayReleased = Completer<void>();
+      try {
+        await FlutterOverlayWindow.shareData({'scroll': 'release'});
+        await waiting.future.timeout(const Duration(seconds: 3));
+      } on TimeoutException {
+        _notice('Overlay не подтвердил освобождение терминала.');
+        return;
+      } finally {
+        _overlayReleased = null;
+      }
     }
     await ScrollAndroid.hide();
     if (!widget.overlay) {
