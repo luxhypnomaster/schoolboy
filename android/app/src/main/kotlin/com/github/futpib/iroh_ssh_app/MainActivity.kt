@@ -104,8 +104,8 @@ class MainActivity : FlutterFragmentActivity() {
             }
             SHOW_ACTIVITY -> Unit
             else -> if (scrollWindow.showing) {
-                moveTaskToBack(true)
-                scrollChannel?.invokeMethod("showScroll", null)
+                scrollWindow.restore()
+                scrollChannel?.invokeMethod("shownActivity", null)
             }
         }
     }
