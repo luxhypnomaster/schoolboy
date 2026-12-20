@@ -91,7 +91,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           .where(
             (item) =>
                 item.kind == TabKind.terminal &&
-                item.displayName == preferences.target,
+                (widget.overlay
+                    ? item.sessionId == preferences.overlaySessionId
+                    : item.displayName == preferences.target),
           )
           .firstOrNull;
       setState(() {
@@ -196,6 +198,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         }
         return;
       }
+      _prefs.overlaySessionId = _session!.sessionId;
+      await _prefs.save();
+      if (!mounted) return;
       _layoutScreenHeight = MediaQuery.sizeOf(context).height;
       setState(() {
         _floating = true;
@@ -220,6 +225,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       await WidgetsBinding.instance.endOfFrame;
     }
     await ScrollAndroid.hide();
+    if (!widget.overlay) {
+      FlutterForegroundTask.initCommunicationPort();
+      final preferences = await ScrollPreferences.load();
+      if (mounted) setState(() => _preferences = preferences);
+    }
     if (mounted) setState(() => _floating = false);
   }
 
