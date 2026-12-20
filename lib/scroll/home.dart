@@ -544,6 +544,14 @@ class _ScrollHomeState extends State<ScrollHome> {
                 onChanged: (value) => update(() => _prefs.floating = value),
               ),
               ListTile(
+                leading: const Icon(Icons.picture_in_picture_alt),
+                title: const Text('Открыть плавающее окно'),
+                onTap: () {
+                  _prefs.floating = true;
+                  Navigator.pop(context, 'float');
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.close),
                 title: const Text('Закрыть плавающее окно'),
                 onTap: () => Navigator.pop(context, 'close'),
@@ -1009,7 +1017,9 @@ class _ScrollHomeState extends State<ScrollHome> {
               child: SafeArea(
                 top: !_floating,
                 bottom: !_floating,
-                minimum: EdgeInsets.only(top: _floating ? 0 : MediaQuery.viewPaddingOf(context).top),
+                minimum: EdgeInsets.only(
+                  top: _floating ? 0 : MediaQuery.viewPaddingOf(context).top,
+                ),
                 child: Column(
                   children: [
                     GestureDetector(
