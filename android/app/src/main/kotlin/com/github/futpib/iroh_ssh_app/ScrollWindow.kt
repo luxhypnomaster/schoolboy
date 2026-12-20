@@ -14,19 +14,21 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import io.flutter.embedding.android.FlutterFragment
+import io.flutter.embedding.android.FlutterView
+import io.flutter.embedding.android.FlutterTextureView
+import io.flutter.embedding.engine.FlutterEngine
 
-/** Moves the live Flutter view into the overlay; the SSH service owns its PTY. */
+/** Creates a separate overlay rendering surface while retaining the live Dart session. */
 internal class ScrollWindow(private val activity: MainActivity) {
-    private val manager = activity.getSystemService(WindowManager::class.java)
+    private val manager = activity.applicationContext.getSystemService(WindowManager::class.java)
     private var view: View? = null
-    private var parent: ViewGroup? = null
-    private var oldLayout: ViewGroup.LayoutParams? = null
+    private var original: FlutterView? = null
+    private var engine: FlutterEngine? = null
     private var layout: WindowManager.LayoutParams? = null
-    private var index = 0
 
     val showing get() = view != null
 
-    fun show(width: Double, height: Double, edgeY: Double, edgeAnchor: Boolean) {
+    fun show(width: Double, height: Double, edgeY: Double, edgeAnchor: Boolean, liveEngine: FlutterEngine) {
         check(Settings.canDrawOverlays(activity)) { "Разрешите показ поверх приложений." }
         val metrics = activity.resources.displayMetrics
         val params = layout ?: WindowManager.LayoutParams(
@@ -35,7 +37,8 @@ internal class ScrollWindow(private val activity: MainActivity) {
             else WindowManager.LayoutParams.TYPE_PHONE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.RIGHT
@@ -73,23 +76,24 @@ internal class ScrollWindow(private val activity: MainActivity) {
             return
         }
 
-        val flutter = activity.findViewById<View>(FlutterFragment.FLUTTER_VIEW_ID)
+        val host = activity.findViewById<FlutterView>(FlutterFragment.FLUTTER_VIEW_ID)
             ?: error("Экран Свитка ещё не готов.")
-        val container = flutter.parent as? ViewGroup ?: error("Экран Свитка недоступен.")
-        activity.window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        val context = activity.applicationContext
+        val flutter = FlutterView(context, FlutterTextureView(context))
         flutter.setBackgroundColor(Color.TRANSPARENT)
         makeTextureTransparent(flutter)
-        index = container.indexOfChild(flutter)
-        oldLayout = flutter.layoutParams
-        container.removeView(flutter)
+        host.detachFromFlutterEngine()
         try {
+            flutter.attachToFlutterEngine(liveEngine)
             manager.addView(flutter, params)
         } catch (error: Exception) {
-            container.addView(flutter, index, oldLayout)
+            flutter.detachFromFlutterEngine()
+            host.attachToFlutterEngine(liveEngine)
             throw error
         }
         view = flutter
-        parent = container
+        original = host
+        engine = liveEngine
         layout = params
         activity.moveTaskToBack(true)
     }
@@ -120,8 +124,9 @@ internal class ScrollWindow(private val activity: MainActivity) {
         view = null
         layout = null
         manager.removeViewImmediate(flutter)
-        parent?.addView(flutter, index, oldLayout)
-        parent = null
-        oldLayout = null
+        (flutter as FlutterView).detachFromFlutterEngine()
+        engine?.let { original?.attachToFlutterEngine(it) }
+        original = null
+        engine = null
     }
 }
