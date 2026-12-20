@@ -100,7 +100,14 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       await _initialize();
       if (_session != null) {
         await WidgetsBinding.instance.endOfFrame;
-        await FlutterOverlayWindow.shareData({'scroll': 'activated'});
+        final terminal = _terminalTab.currentState;
+        if (terminal == null) return;
+        try {
+          await terminal.ownershipConfirmed.timeout(const Duration(seconds: 3));
+          await FlutterOverlayWindow.shareData({'scroll': 'activated'});
+        } on TimeoutException {
+          _notice('SSH-сервис не подтвердил управление.');
+        }
       }
     } else if (!widget.overlay && message['scroll'] == 'activated') {
       final waiting = _overlayActivated;
