@@ -169,7 +169,7 @@ class _ScrollHomeState extends State<ScrollHome> {
   }
 
   Future<void> _showFloating({bool request = false}) async {
-    if (_floating || !mounted) return;
+    if (widget.overlay || _floating || !mounted) return;
     try {
       final allowed = request
           ? await ScrollAndroid.requestFloat()
@@ -189,7 +189,10 @@ class _ScrollHomeState extends State<ScrollHome> {
         _expanded = false;
         _width = .045;
       });
+      // Dispose the Activity terminal before the overlay attaches to the session.
+      await WidgetsBinding.instance.endOfFrame;
       await _resize();
+      await ScrollAndroid.background();
     } on PlatformException catch (error) {
       if (!mounted) return;
       setState(() => _floating = false);
@@ -1235,7 +1238,7 @@ class _ScrollHomeState extends State<ScrollHome> {
     final session = _session;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: session == null
+      body: session == null || (_floating && !widget.overlay)
           ? _chrome(null)
           : TerminalTab(
               key: _terminalTab,
