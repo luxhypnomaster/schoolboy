@@ -112,7 +112,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     );
   }
 
-  CellOffset? _position(Offset global, {required bool end}) {
+  CellOffset? _position(Offset global) {
     final render = _view.currentState?.renderTerminal;
     if (render == null || !render.attached || !render.hasSize) return null;
     final local = render.globalToLocal(global);
@@ -141,9 +141,6 @@ class ScrollTerminalState extends State<ScrollTerminal> {
         line.getWidth(column - 1) == 2) {
       column--;
     }
-    if (end && column < line.length) {
-      column += line.getWidth(column).clamp(1, 2);
-    }
     return CellOffset(column.clamp(0, line.length), row);
   }
 
@@ -156,12 +153,11 @@ class ScrollTerminalState extends State<ScrollTerminal> {
       _end?.dispose();
       _end = anchor;
     }
-    final first = _start;
-    final last = _end;
-    if (first != null && last != null) {
+    final range = _range();
+    if (range != null) {
       _highlight.setSelection(
-        _terminal.buffer.createAnchorFromOffset(first.offset),
-        _terminal.buffer.createAnchorFromOffset(last.offset),
+        _terminal.buffer.createAnchorFromOffset(range.begin),
+        _terminal.buffer.createAnchorFromOffset(range.end),
         mode: SelectionMode.line,
       );
     }
@@ -173,7 +169,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     if (selecting && !_valid()) clearSelection();
     if (_start != null && _end != null) clearSelection();
     final start = _start == null;
-    final position = _position(details.globalPosition, end: !start);
+    final position = _position(details.globalPosition);
     if (position == null) return;
     _buffer = _terminal.buffer;
     _setMarker(position, start: start);
@@ -186,21 +182,39 @@ class ScrollTerminalState extends State<ScrollTerminal> {
       final line = buffer.lines[row];
       for (var column = line.length - 1; column >= 0; column--) {
         if (line.getCodePoint(column) == 0) continue;
-        final end = CellOffset(
-          (column + line.getWidth(column)).clamp(0, line.length),
-          row,
-        );
+        var last = column;
+        if (last > 0 &&
+            line.getWidth(last) == 0 &&
+            line.getWidth(last - 1) == 2) {
+          last--;
+        }
+        final end = CellOffset(last, row);
         if (!end.isBefore(_start!.offset)) _setMarker(end, start: false);
         return;
       }
     }
   }
 
-  String? selectedText() {
-    if (!_valid() || _end == null) return null;
-    return _terminal.buffer.getText(
-      BufferRangeLine(_start!.offset, _end!.offset),
+  BufferRangeLine? _range() {
+    if (!_valid()) return null;
+    final start = _start!.offset;
+    final end = _end?.offset;
+    if (end == null) return BufferRangeLine(start, start);
+    final lower = start.isBefore(end) ? start : end;
+    final upper = start.isBefore(end) ? end : start;
+    final line = _terminal.buffer.lines[upper.y];
+    final width = upper.x < line.length
+        ? line.getWidth(upper.x).clamp(1, 2)
+        : 0;
+    return BufferRangeLine(
+      lower,
+      CellOffset((upper.x + width).clamp(0, line.length), upper.y),
     );
+  }
+
+  String? selectedText() {
+    final range = _end == null ? null : _range();
+    return range == null ? null : _terminal.buffer.getText(range);
   }
 
   Offset? _markerPosition(CellAnchor? anchor) {
@@ -243,7 +257,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
 
   void _moveMarker() {
     if (_dragStart == null || !_valid()) return;
-    final position = _position(_dragPosition!, end: !_dragStart!);
+    final position = _position(_dragPosition!);
     if (position != null) _setMarker(position, start: _dragStart!);
   }
 

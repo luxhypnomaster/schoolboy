@@ -70,7 +70,7 @@ class TerminalTabState extends State<TerminalTab>
     await Fluttertoast.showToast(msg: message);
   }
 
-  final _terminal = Terminal(maxLines: 10000);
+  late final _terminal = Terminal(maxLines: widget.scrollBuilder == null ? 10000 : 32768);
   final _paneKey = GlobalKey<TerminalPaneState>();
   bool _connected = false;
   bool _authFailed = false;

@@ -15,7 +15,9 @@ import 'package:iroh_ssh_app/widgets/network_settings_editor.dart';
 import 'package:iroh_ssh_app/widgets/update_settings.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.upstreamUpdates = true});
+
+  final bool upstreamUpdates;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -44,7 +46,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   void initState() {
     super.initState();
     _tabController = TabController(
-      length: Platform.isAndroid ? 4 : 3,
+      length: Platform.isAndroid && widget.upstreamUpdates ? 4 : 3,
       vsync: this,
     );
     _loadKeys();
@@ -816,7 +818,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             Tab(text: 'Keys'),
             Tab(text: 'Network'),
             Tab(text: 'Terminal'),
-            if (Platform.isAndroid) const Tab(text: 'Updates'),
+            if (Platform.isAndroid && widget.upstreamUpdates) const Tab(text: 'Updates'),
           ],
         ),
       ),
@@ -826,7 +828,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           _buildKeysTab(),
           _buildRelaysTab(),
           _buildTerminalTab(),
-          if (Platform.isAndroid) const UpdateSettings(),
+          if (Platform.isAndroid && widget.upstreamUpdates) const UpdateSettings(),
         ],
       ),
     );

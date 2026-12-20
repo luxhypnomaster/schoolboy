@@ -592,7 +592,7 @@ class _SessionsScreenState extends State<SessionsScreen>
 class ConnectionInfoDialog extends StatefulWidget {
   final SshSessionInfo session;
 
-  const ConnectionInfoDialog({required this.session});
+  const ConnectionInfoDialog({super.key, required this.session});
 
   @override
   State<ConnectionInfoDialog> createState() => _ConnectionInfoDialogState();

@@ -57,7 +57,10 @@ internal class ScrollFiles(private val activity: MainActivity, private val chann
     fun importFile(result: MethodChannel.Result) {
         check(picker == null) { "Диалог файлов уже открыт." }
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            type = "text/*"
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                "text/plain", "text/markdown", "text/x-markdown", "application/octet-stream",
+            ))
             addCategory(Intent.CATEGORY_OPENABLE)
         }
         activity.startActivityForResult(intent, IMPORT)

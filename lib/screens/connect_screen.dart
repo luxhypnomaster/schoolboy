@@ -172,7 +172,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   Future<void> _openSettings() async {
     await Navigator.of(context)
-        .push<void>(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+        .push<void>(MaterialPageRoute(builder: (_) => SettingsScreen(upstreamUpdates: widget.scrollTmux == null)));
     await _loadIdentityOptions();
   }
 

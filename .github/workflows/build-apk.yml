@@ -83,7 +83,7 @@ jobs:
 
   publish:
     if: inputs.publish && !inputs.baseline && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [build, compatibility]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -111,3 +111,80 @@ jobs:
           } > release-notes.md
           gh release create "$tag" release/* --target "$GITHUB_SHA" --prerelease \
             --title "Свиток $VERSION_NAME" --notes-file release-notes.md
+
+  compatibility:
+    if: '!inputs.baseline'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+      - name: Test SSH, PTY and persistent endpoints with the exact server
+        run: |
+          flutter pub get --enforce-lockfile
+          python3 -m venv "$RUNNER_TEMP/fixture"
+          "$RUNNER_TEMP/fixture/bin/pip" install paramiko==5.1.0
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/iroh-ssh.linux" \
+            https://github.com/rustonbsd/iroh-ssh/releases/download/0.2.12/iroh-ssh.linux
+          chmod +x "$RUNNER_TEMP/iroh-ssh.linux"
+          cargo build --locked --manifest-path rust/Cargo.toml --example scroll_compat
+          "$RUNNER_TEMP/fixture/bin/python" scripts/test-iroh-compat.py \
+            "$RUNNER_TEMP/iroh-ssh.linux" rust/target/debug/examples/scroll_compat
+
+  android-update:
+    if: inputs.publish && !inputs.baseline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: x86_64-linux-android
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+      - name: Build signed x86-64 test pair
+        env:
+          SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
+          SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
+          SCROLL_TARGET_PLATFORM: android-x64
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          umask 077
+          export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
+          trap 'rm "$SCROLL_KEYSTORE_PATH"' EXIT
+          test "$VERSION_CODE" -ge 2
+          printf '%s' "$SCROLL_KEYSTORE" | base64 --decode > "$SCROLL_KEYSTORE_PATH"
+          unset SCROLL_KEYSTORE
+          scripts/build-scroll.sh "${VERSION_NAME}-a" "$((VERSION_CODE - 1))" "$RUNNER_TEMP/scroll-a"
+          scripts/build-scroll.sh "$VERSION_NAME" "$VERSION_CODE" "$RUNNER_TEMP/scroll-b"
+          echo "SCROLL_PROBE_A=$RUNNER_TEMP/scroll-a/scroll-${VERSION_NAME}-a-x86_64.apk" >> "$GITHUB_ENV"
+          echo "SCROLL_PROBE_B=$RUNNER_TEMP/scroll-b/scroll-${VERSION_NAME}-x86_64.apk" >> "$GITHUB_ENV"
+      - name: Enable KVM for the Android emulator
+        run: |
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: scripts/test-scroll-update.sh "$SCROLL_PROBE_A" "$SCROLL_PROBE_B"

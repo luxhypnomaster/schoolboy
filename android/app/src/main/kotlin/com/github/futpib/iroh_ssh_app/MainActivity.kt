@@ -68,11 +68,11 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 "hide" -> {
                     if (scrollWindow.showing) {
-                        scrollWindow.restore()
                         startActivity(Intent(this, MainActivity::class.java).apply {
                             action = SHOW_ACTIVITY
                             addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         })
+                        scrollWindow.restore()
                     }
                     result.success(null)
                 }

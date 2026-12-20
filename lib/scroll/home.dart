@@ -263,7 +263,11 @@ class _ScrollHomeState extends State<ScrollHome> {
   }
 
   Future<void> _connectSaved() async {
-    if (_profile == null || _profileRoute || _connecting || _ready || !mounted) {
+    if (_profile == null ||
+        _profileRoute ||
+        _connecting ||
+        _ready ||
+        !mounted) {
       return;
     }
     _profileRoute = true;
