@@ -43,14 +43,14 @@ class MainActivity : FlutterFragmentActivity() {
         val channel = MethodChannel(messenger, "schoolboy/scroll")
         scrollChannel = channel
         scrollFiles = ScrollFiles(this, channel).also { it.receive(intent) }
-        channel.setMethodCallHandler(::handleScrollCall)
+        ScrollOverlayService.bindChannel(applicationContext, flutterEngine, this)
         if (!lifecycleListenerRegistered) {
             lifecycleListenerRegistered = true
             FlutterForegroundTaskPlugin.addTaskLifecycleListener(FgtEngineListener(applicationContext))
         }
     }
 
-    private fun handleScrollCall(call: MethodCall, result: MethodChannel.Result) {
+    internal fun handleScrollCall(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
                 "canFloat" -> result.success(Settings.canDrawOverlays(this))
@@ -128,17 +128,11 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        if (overlayShowing) scrollChannel?.invokeMethod("metricsChanged", null)
-    }
-
-    override fun onResume() {
-        super.onResume()
+    override fun onPostResume() {
+        super.onPostResume()
         if (overlayShowing) {
-            window.decorView.post {
-                if (overlayShowing) moveTaskToBack(true)
-            }
+            ScrollOverlayService.close(this)
+            scrollChannel?.invokeMethod("shownActivity", null)
         }
     }
 
@@ -148,7 +142,9 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
-        if (!overlayShowing) scrollChannel?.setMethodCallHandler(null)
+        ScrollOverlayService.detachActivity(this)
+        permissionResult?.error("activity_destroyed", "Activity closed", null)
+        permissionResult = null
         scrollFiles?.close()
         super.onDestroy()
     }
