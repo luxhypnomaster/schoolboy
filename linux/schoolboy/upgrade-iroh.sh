@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $EUID == 0 && $# == 2 ]] || { echo "Usage: sudo bash $0 ARTIFACT_DIR SYSTEMD_UNIT"; exit 1; }
+[[ $EUID == 0 && $# -ge 1 && $# -le 2 ]] || { echo "Usage: sudo bash $0 ARTIFACT_DIR SYSTEMD_UNIT"; exit 1; }
 dir=$(realpath "$1")
-unit=$2
+unit=${2:-}
+if [[ -z $unit ]]; then
+  units=()
+  while read -r name _; do
+    p=$(systemctl show -p MainPID --value "$name")
+    [[ $p =~ ^[1-9][0-9]*$ ]] || continue
+    exe=$(readlink -e "/proc/$p/exe" || true)
+    case "${exe##*/}" in iroh-ssh|iroh-ssh.linux) units+=("$name");; esac
+  done < <(systemctl list-units --type=service --state=running --no-legend --plain)
+  [[ ${#units[@]} == 1 ]] || { echo "Cannot uniquely identify Iroh service"; exit 1; }
+  unit=${units[0]}
+fi
 [[ $unit =~ ^[a-zA-Z0-9_.@-]+\.service$ ]]
 cd "$dir"
 sha256sum --strict -c SHA256SUMS
@@ -24,8 +35,13 @@ for ((i=1;i<${#args[@]};i++)); do
     --key-dir=*) keydir=${args[i]#*=};;
   esac
 done
-# Refuse ambiguous implicit paths; operator must verify the live configuration.
-[[ $keydir == /* && -f $keydir/irohssh_ed25519 && -f $keydir/irohssh_ed25519.pub ]] || { echo "Explicit existing absolute --key-dir required; no changes made"; exit 1; }
+if [[ -z $keydir ]]; then
+  home=$(getent passwd "$owner" | cut -d: -f6)
+  [[ $home == /* ]]
+  keydir="$home/.ssh"
+fi
+# Require existing key pair and verify identity before replacement.
+[[ $keydir == /* && -f $keydir/irohssh_ed25519 && -f $keydir/irohssh_ed25519.pub ]] || { echo "Existing absolute key directory required; no changes made"; exit 1; }
 identity() {
   runuser -u "$owner" -- "$1" info --key-dir "$keydir" | grep -oE '@[a-f0-9]{64}' | sort -u
 }
