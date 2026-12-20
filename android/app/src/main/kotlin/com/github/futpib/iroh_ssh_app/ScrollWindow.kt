@@ -2,7 +2,6 @@ package com.github.futpib.iroh_ssh_app
 
 import android.graphics.PixelFormat
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.view.TextureView
 import android.os.Build
 import android.provider.Settings
@@ -13,7 +12,6 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.content.Context
-import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.android.FlutterTextureView
 import io.flutter.embedding.engine.FlutterEngine
@@ -65,7 +63,7 @@ internal class ScrollWindow(private val context: Context) {
             insetRight = 0
         }
         val strip = (72 * metrics.density).toInt()
-        params.width = maxOf(1, (screenWidth * width.coerceIn(.02, 1.0)).toInt())
+        params.width = if (edgeAnchor) (24 * metrics.density).toInt().coerceIn(1, screenWidth.coerceAtLeast(1)) else maxOf(1, (screenWidth * width.coerceIn(.02, 1.0)).toInt())
         params.height = if (edgeAnchor) strip.coerceAtMost(screenHeight.coerceAtLeast(1)) else maxOf(strip, (screenHeight * height.coerceIn(0.0, 1.0)).toInt()).coerceAtMost(screenHeight.coerceAtLeast(1))
         params.x = insetRight
         params.y = insetTop + if (edgeAnchor) ((screenHeight - strip).coerceAtLeast(0) * edgeY.coerceIn(0.0, 1.0)).toInt() else 0
@@ -75,7 +73,8 @@ internal class ScrollWindow(private val context: Context) {
             return
         }
 
-        val flutter = FlutterView(context, FlutterTextureView(context))
+        val texture = FlutterTextureView(context).apply { isOpaque = false }
+        val flutter = FlutterView(context, texture)
         flutter.setBackgroundColor(Color.TRANSPARENT)
         makeTextureTransparent(flutter)
         host?.detachFromFlutterEngine()
@@ -112,6 +111,7 @@ internal class ScrollWindow(private val context: Context) {
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
         if (params.flags != previous) manager.updateViewLayout(flutter, params)
+        if (focused) flutter.requestFocus() else flutter.clearFocus()
     }
 
     fun restore() {
