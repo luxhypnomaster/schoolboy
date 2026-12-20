@@ -3,6 +3,10 @@ set -euo pipefail
 [[ $EUID == 0 && $# -ge 1 && $# -le 2 ]] || { echo "Usage: sudo bash $0 ARTIFACT_DIR SYSTEMD_UNIT"; exit 1; }
 dir=$(realpath "$1")
 unit=${2:-}
+ctl=(systemctl)
+account=schoolboy
+uid=$(id -u "$account")
+userctl=(runuser -u "$account" -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user)
 if [[ -z $unit ]]; then
   units=()
   while read -r name _; do
@@ -11,6 +15,15 @@ if [[ -z $unit ]]; then
     exe=$(readlink -e "/proc/$p/exe" || true)
     case "${exe##*/}" in iroh-ssh|iroh-ssh.linux) units+=("$name");; esac
   done < <(systemctl list-units --type=service --state=running --no-legend --plain)
+  if [[ ${#units[@]} == 0 && -S /run/user/$uid/bus ]]; then
+    ctl=("${userctl[@]}")
+    while read -r name _; do
+      p=$("${ctl[@]}" show -p MainPID --value "$name")
+      [[ $p =~ ^[1-9][0-9]*$ ]] || continue
+      exe=$(readlink -e "/proc/$p/exe" || true)
+      case "${exe##*/}" in iroh-ssh|iroh-ssh.linux) units+=("$name");; esac
+    done < <("${ctl[@]}" list-units --type=service --state=running --no-legend --plain)
+  fi
   [[ ${#units[@]} == 1 ]] || { echo "Cannot uniquely identify Iroh service"; exit 1; }
   unit=${units[0]}
 fi
@@ -21,7 +34,7 @@ grep -Fx d908e64d5b4c5a8ca79ab6b87fe561895f229b4b upstream-commit.txt
 candidate="$dir/iroh-ssh"
 chmod +x "$candidate"
 [[ $("$candidate" version) == "iroh-ssh version 0.2.12" ]]
-pid=$(systemctl show -p MainPID --value "$unit")
+pid=$("${ctl[@]}" show -p MainPID --value "$unit")
 [[ $pid =~ ^[1-9][0-9]*$ ]]
 old=$(readlink -e "/proc/$pid/exe")
 [[ $(basename "$old") == iroh-ssh || $(basename "$old") == iroh-ssh.linux ]]
@@ -49,17 +62,26 @@ identity() {
 stage=$(mktemp "$(dirname "$old")/.iroh-upgrade.XXXXXX")
 trap 'rm -f "$stage"' EXIT
 install -m 755 "$candidate" "$stage"
+home=$(getent passwd "$owner" | cut -d: -f6)
+key_snapshot() {
+  for d in "$keydir" "$home/.ssh" /etc/ssh; do
+    [[ -d $d ]] || continue
+    find "$d" -maxdepth 1 -type f -print0 | sort -z | xargs -0 -r sha256sum
+  done
+}
+keys_before=$(key_snapshot)
 before=$(identity "$old")
 [[ -n $before && $before == "$(identity "$stage")" ]]
 backup="$old.backup-$(date +%Y%m%d-%H%M%S)"
 cp -a -- "$old" "$backup"
 rollback() {
-  systemctl stop "$unit" || true
+  "${ctl[@]}" stop "$unit" || true
   cp -a -- "$backup" "$old"
-  systemctl start "$unit"
+  "${ctl[@]}" start "$unit"
 }
-systemctl stop "$unit"
-if ! mv -f -- "$stage" "$old" || ! systemctl start "$unit"; then rollback; exit 1; fi
+"${ctl[@]}" stop "$unit"
+if ! mv -f -- "$stage" "$old" || ! "${ctl[@]}" start "$unit"; then rollback; exit 1; fi
 sleep 3
-if ! systemctl is-active --quiet "$unit" || [[ "$(identity "$old")" != "$before" ]]; then rollback; exit 1; fi
+if ! "${ctl[@]}" is-active --quiet "$unit" || [[ "$(identity "$old")" != "$before" || "$(key_snapshot)" != "$keys_before" ]]; then rollback; exit 1; fi
+printf 'PASS: key file hashes unchanged\n'
 printf 'PASS: endpoint unchanged: %s\nBackup: %s\n' "$before" "$backup"
