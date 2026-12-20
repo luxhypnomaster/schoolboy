@@ -125,6 +125,15 @@ class MainActivity : FlutterFragmentActivity() {
         if (scrollWindow.showing) scrollChannel?.invokeMethod("metricsChanged", null)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (scrollWindow.showing) {
+            window.decorView.post {
+                if (scrollWindow.showing) moveTaskToBack(true)
+            }
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         if (scrollWindow.showing) flutterEngine?.lifecycleChannel?.appIsResumed()
