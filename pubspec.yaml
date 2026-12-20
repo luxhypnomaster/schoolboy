@@ -48,6 +48,10 @@ dependencies:
   path_provider: ^2.1.6
   pinenacl: ^0.6.0
   flutter_foreground_task: ^11.0.3
+  flutter_overlay_window:
+    git:
+      url: https://github.com/X-SLAYER/flutter_overlay_window.git
+      ref: d272e2c14610462712cd45eb7985ab261c846a99
   mobile_scanner: ^7.4.2
   flutter_zxing: ^3.1.0
   local_auth: ^3.0.2
