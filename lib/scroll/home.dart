@@ -200,7 +200,7 @@ class _ScrollHomeState extends State<ScrollHome> {
       width: _width,
       height: _prefs.height,
       edgeY: _prefs.edgeY,
-      edgeAnchor: !_expanded,
+      edgeAnchor: !_expanded && !_gesturing,
     );
   }
 
@@ -996,7 +996,7 @@ class _ScrollHomeState extends State<ScrollHome> {
   }
 
   Widget _chrome(Terminal? terminal) {
-    final showStrip = _floating && !_expanded;
+    final showStrip = _floating && !_expanded && (!_gesturing || _width < .74);
     final hidePanel = showStrip || (_floating && _gesturing && _width < .74);
     return Stack(
       fit: StackFit.expand,
@@ -1023,6 +1023,7 @@ class _ScrollHomeState extends State<ScrollHome> {
                 child: Column(
                   children: [
                     GestureDetector(
+                      behavior: HitTestBehavior.opaque,
                       onHorizontalDragUpdate: _floating
                           ? (event) {
                               setState(() {
