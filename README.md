@@ -33,7 +33,7 @@
 ```sh
 rustup toolchain install 1.100.1 --profile minimal
 rustup target add aarch64-linux-android --toolchain 1.100.1
-sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
 # Установите SCROLL_KEYSTORE_PATH и SCROLL_KEYSTORE_PASSWORD из закрытого хранилища.
 scripts/build-scroll.sh 0.1.0 2
 ```

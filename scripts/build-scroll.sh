@@ -22,8 +22,9 @@ esac
 
 export CARGOKIT_RUST_TOOLCHAIN=1.100.1
 flutter pub get --enforce-lockfile
-flutter build apk --no-pub --target-platform "$platform" \
+flutter build apk --target-platform "$platform" \
   --build-name "$version_name" --build-number "$version_code"
+git diff --exit-code -- pubspec.lock rust/Cargo.lock
 
 mkdir -p "$output"
 apk="scroll-$version_name-$abi.apk"
