@@ -32,6 +32,11 @@ Future<SSHClient> connectAuthenticatedSsh({
       onClientCreated?.call(client);
       await client.authenticated;
       return client;
+    } on SSHAuthAbortError catch (error) {
+      client?.close();
+      if (client == null) socket.close();
+      if (keysOnly && error.reason is SSHHostkeyError) throw error.reason!;
+      rethrow;
     } on SSHAuthFailError {
       client?.close();
       if (client == null) socket.close();

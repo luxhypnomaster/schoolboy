@@ -58,6 +58,10 @@ def accept(listener):
                     channel.sendall('SCROLL-PTY: Школьник\r\n'.encode())
                     channel.send_exit_status(0)
                     channel.close()
+                    # Keep the transport alive for the client's channel-close acknowledgement.
+                    until = time.monotonic() + 2
+                    while transport.is_active() and time.monotonic() < until:
+                        time.sleep(.025)
         threading.Thread(target=serve, args=(sock,), daemon=True).start()
 
 def launch(args, name, test):

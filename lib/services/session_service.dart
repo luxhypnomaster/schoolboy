@@ -283,6 +283,8 @@ class SshSessionService extends TaskHandler {
           port: s.port,
           state: s.state.name,
           kind: s.kind,
+          connectionType: s.connectionType,
+          host: s.sshHost,
         )).toList();
     _sendToUi(SessionListEvent(sessions: summaries).encode());
   }

@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:iroh_ssh_app/services/ssh_authentication.dart';
 
+void stdoutLine(String message) => stdout.writeln(message);
+
 Future<void> main(List<String> args) async {
   final port = int.parse(args[0]);
   final identities = SSHKeyPair.fromPem(await File(args[1]).readAsString());
@@ -48,7 +50,7 @@ Future<void> main(List<String> args) async {
         session.exitCode != 0) {
       throw StateError('Missing expected PTY output or exit status');
     }
-    print(
+    stdoutLine(
       'Host key refusal and approval, public-key authentication, PTY and UTF-8 PASS',
     );
   } finally {

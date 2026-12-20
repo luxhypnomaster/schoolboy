@@ -678,6 +678,8 @@ class SessionSummary {
   final int port;
   final String state;
   final TabKind kind;
+  final ConnectionType connectionType;
+  final String? host;
 
   SessionSummary({
     required this.sessionId,
@@ -686,6 +688,8 @@ class SessionSummary {
     required this.port,
     required this.state,
     this.kind = TabKind.terminal,
+    this.connectionType = ConnectionType.iroh,
+    this.host,
   });
 
   Map<String, dynamic> toJson() => {
@@ -695,6 +699,8 @@ class SessionSummary {
         'port': port,
         'state': state,
         'kind': kind.name,
+        'connectionType': connectionType.name,
+        if (host != null) 'host': host,
       };
 
   factory SessionSummary.fromJson(Map<String, dynamic> json) => SessionSummary(
@@ -704,6 +710,8 @@ class SessionSummary {
         port: json['port'] as int,
         state: json['state'] as String,
         kind: TabKind.parse(json['kind'] as String?),
+        connectionType: ConnectCommand._parseConnectionType(json['connectionType'] as String?),
+        host: json['host'] as String?,
       );
 }
 

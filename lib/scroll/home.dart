@@ -253,7 +253,14 @@ class _ScrollHomeState extends State<ScrollHome> {
           ),
         );
       } else if (result != null && result.sessionId != _session?.sessionId) {
+        final profiles = await ConnectionStorage.instance.list();
+        if (!mounted) return;
+        _profile = profiles
+            .where((item) => item.target == result.displayName)
+            .firstOrNull;
         _accept(result, switchProfile: true);
+        _prefs.target = result.displayName;
+        _save();
         return;
       }
       if (restore && _prefs.floating) await _showFloating();

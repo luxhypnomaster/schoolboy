@@ -4,7 +4,6 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:iroh_ssh_app/models/ssh_session_info.dart';
-import 'package:iroh_ssh_app/models/connection_type.dart';
 import 'package:iroh_ssh_app/services/session_messages.dart';
 import 'package:iroh_ssh_app/src/rust/frb_generated.dart';
 import 'package:iroh_ssh_app/screens/connect_screen.dart';
@@ -59,14 +58,12 @@ class _IrohSshAppState extends State<IrohSshApp> {
             final sessions = event.sessions
                 .map((s) => SshSessionInfo(
                       sessionId: s.sessionId,
-                      host: 'localhost',
+                      host: s.host ?? 'localhost',
                       port: s.port,
                       username: s.username,
                       displayName: s.displayName,
                       kind: s.kind,
-                      connectionType: s.displayName.contains('@') &&
-                          RegExp(r'@[a-fA-F0-9]{64}$').hasMatch(s.displayName)
-                          ? ConnectionType.iroh : ConnectionType.ssh,
+                      connectionType: s.connectionType,
                     ))
                 .toList();
             if (!completer.isCompleted) {
