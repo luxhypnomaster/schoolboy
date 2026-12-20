@@ -111,11 +111,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       if (profile == null) {
         await _connections();
       } else {
-        if (preferences.floating && await ScrollAndroid.canFloat()) {
-          await _showFloating();
-        }
         if (existing == null && !preferences.disconnected) {
           await _connectSaved();
+        } else if (existing != null && preferences.floating && await ScrollAndroid.canFloat()) {
+          await _showFloating();
         }
       }
       await _receiveSharedFile();
@@ -139,6 +138,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       case 'fileError':
         _notice(call.arguments?.toString() ?? 'Ошибка импорта.');
     }
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (widget.overlay && _floating) _scheduleResize();
   }
 
   @override
@@ -178,7 +182,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _showFloating({bool request = false}) async {
-    if (widget.overlay || _floating || !mounted) return;
+    if (widget.overlay || _floating || !mounted || _session == null) return;
     try {
       final allowed = request
           ? await ScrollAndroid.requestFloat()
