@@ -45,31 +45,38 @@ agent_status() {
   fi
 }
 
-agent_enter() {
-  if ! timeout 4s tmux has-session -t "=$session" 2>/dev/null; then
-    local config="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" start
-    if [[ ! -d "$config" || ! -O "$config" ]]; then
-      config="$HOME/.cache/schoolboy"
-      install -d -m 700 "$config"
+agent_lifecycle() {
+  local action=$1 config="$HOME/.cache/schoolboy" start pi
+  install -d -m 700 "$config"
+  exec 9>"$config/schoolboy-start.lock"
+  flock -w 100 9 || { printf 'Не удалось получить блокировку запуска.\n' >&2; return 1; }
+  if [[ $action == stop || $action == restart ]]; then
+    if tmux has-session -t "=$session" 2>/dev/null; then
+      tmux kill-session -t "=$session" || return 1
     fi
-    exec 9>"$config/schoolboy-start.lock"
-    flock -n 9 || { printf 'Запуск Школьника уже выполняется.\n' >&2; return 1; }
-    if ! timeout 4s tmux has-session -t "=$session" 2>/dev/null; then
-      for start in "${SCHOOLBOY_START_SCRIPT:-$HOME/schoolboy-start.sh}" \
-        "$HOME/bin/schoolboy-start.sh" "$HOME/.local/bin/schoolboy-start.sh"; do
-        if [[ -f "$start" && -O "$start" ]]; then
-          timeout 90s bash "$start"
-          break
-        fi
-      done
-      if ! timeout 4s tmux has-session -t "=$session" 2>/dev/null; then
-        printf 'Штатный запуск не создал сессию %s. Проверьте существующий schoolboy-start.sh.\n' "$session" >&2
-        return 1
-      fi
-    fi
-    flock -u 9
-    exec 9>&-
   fi
+  if [[ $action != stop ]] && ! tmux has-session -t "=$session" 2>/dev/null; then
+    for start in "${SCHOOLBOY_START_SCRIPT:-$HOME/schoolboy-start.sh}" \
+      "$HOME/bin/schoolboy-start.sh" "$HOME/.local/bin/schoolboy-start.sh"; do
+      if [[ -f "$start" && -O "$start" ]]; then
+        timeout 90s bash "$start" || printf 'Внешний скрипт запуска завершился с ошибкой.\n' >&2
+        break
+      fi
+    done
+    if ! tmux has-session -t "=$session" 2>/dev/null; then
+      pi="$HOME/.pi/agent/bin/pi"
+      [[ -x "$pi" ]] || { printf 'Pi не найден: %s\n' "$pi" >&2; return 1; }
+      tmux new-session -d -s "$session" -c "$HOME" "$pi" --provider ollama --model schoolboy96:latest 9>&- || return 1
+      sleep 1
+    fi
+    tmux has-session -t "=$session" 2>/dev/null || { printf 'Pi завершился при запуске.\n' >&2; return 1; }
+  fi
+  flock -u 9
+  exec 9>&-
+}
+
+agent_enter() {
+  agent_lifecycle start || return 1
   if [[ -n ${TMUX:-} ]]; then
     exec tmux switch-client -t "=$session"
   fi
@@ -77,13 +84,23 @@ agent_enter() {
 }
 
 case "${1:-}" in
-  --agent-status|--agent-enter)
+  --agent-status|--agent-enter|--agent-start|--agent-stop|--agent-restart)
     [[ $(id -un) == "$account" ]] || { printf 'Требуется пользователь %s.\n' "$account" >&2; exit 1; }
-    if [[ $1 == --agent-status ]]; then agent_status; else agent_enter; fi
+    case "$1" in
+      --agent-status) agent_status ;;
+      --agent-enter) agent_enter ;;
+      --agent-start) agent_lifecycle start ;;
+      --agent-stop) agent_lifecycle stop ;;
+      --agent-restart) agent_lifecycle restart ;;
+    esac
+    exit
+    ;;
+  start|stop|restart|status)
+    as_schoolboy "$bindir/schoolboy" "--agent-$1"
     exit
     ;;
   '') ;;
-  *) printf 'Использование: schoolboy\n' >&2; exit 2 ;;
+  *) printf 'Использование: schoolboy [start|stop|restart|status]\n' >&2; exit 2 ;;
 esac
 
 ssh_unit=$(unit_for ssh.service sshd.service || true)
@@ -127,7 +144,7 @@ start_existing() {
 
 print_status
 while true; do
-  printf '\n1. Открыть терминал Школьника\n2. QR-код сопряжения\n3. Диагностика подключения\n0. Выход\n> '
+  printf '\n1. Открыть терминал Школьника\n2. QR-код сопряжения\n3. Диагностика подключения\n4. Перезапустить Школьника\n5. Остановить Школьника\n0. Выход\n> '
   read -r selection || break
   case "$selection" in
     1)
@@ -148,7 +165,19 @@ while true; do
       print_status
       as_schoolboy "$pair" --diagnose || true
       ;;
+    4|5)
+      read -r -p "Прервать текущую работу агента? [y/N] " confirm || continue
+      case "$confirm" in
+        y|Y|д|Д)
+          if [[ $selection == 4 ]]; then
+            as_schoolboy "$bindir/schoolboy" --agent-restart && as_schoolboy "$bindir/schoolboy" --agent-enter || true
+          else
+            as_schoolboy "$bindir/schoolboy" --agent-stop || true
+          fi
+          ;;
+      esac
+      ;;
     0) break ;;
-    *) printf 'Выберите 0, 1, 2 или 3.\n' ;;
+    *) printf 'Выберите пункт от 0 до 5.\n' ;;
   esac
 done
