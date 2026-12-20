@@ -139,6 +139,46 @@ void main() {
     knownHosts: hosts,
   );
 
+  test(
+    'T34: QR host pin rejects a different key without changing trust',
+    () async {
+      final client = BackgroundSession(
+        sessionId: 'pinned',
+        displayName: 'schoolboy',
+        username: 'schoolboy',
+        port: 40000,
+        identities: [],
+        endpointId: 'a' * 64,
+        hostKey: 'SHA256:from-qr',
+        keysOnly: true,
+        knownHosts: hosts,
+      );
+      expect(
+        await client.verifyHostKey('ssh-ed25519', utf8.encode('SHA256:other')),
+        isFalse,
+      );
+      expect(
+        await client.verifyHostKey('ssh-rsa', utf8.encode('SHA256:from-qr')),
+        isFalse,
+      );
+      expect(await file.exists(), isFalse);
+      expect(
+        await client.verifyHostKey(
+          'ssh-ed25519',
+          utf8.encode('SHA256:from-qr'),
+        ),
+        isTrue,
+      );
+      final original = await file.readAsString();
+      expect(
+        await client.verifyHostKey('ssh-ed25519', utf8.encode('SHA256:other')),
+        isFalse,
+      );
+      expect(await file.readAsString(), original);
+      expect(original, contains('SHA256:from-qr'));
+    },
+  );
+
   test('host-key IPC replays on attach and ignores stale responses', () async {
     final client = session()..uiAttached = true;
     final firstPrompt = Completer<HostKeyRequestEvent>();
