@@ -529,6 +529,15 @@ class _ScrollHomeState extends State<ScrollHome> {
                   onChanged: (value) => update(() => _prefs.opacity = 1 - value),
                 ),
               ),
+              ListTile(
+                title: Text('Высота окна — ${(_prefs.height * 100).round()}%'),
+                subtitle: Slider(
+                  value: _prefs.height,
+                  min: .24,
+                  max: .88,
+                  onChanged: (value) => update(() => _prefs.height = value),
+                ),
+              ),
               SwitchListTile(
                 title: const Text('Плавающий режим'),
                 value: _prefs.floating,
@@ -1000,6 +1009,7 @@ class _ScrollHomeState extends State<ScrollHome> {
               child: SafeArea(
                 top: !_floating,
                 bottom: !_floating,
+                minimum: EdgeInsets.only(top: _floating ? 0 : MediaQuery.viewPaddingOf(context).top),
                 child: Column(
                   children: [
                     GestureDetector(
