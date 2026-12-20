@@ -22,7 +22,9 @@ import 'terminal_view.dart';
 import 'text_buffer.dart';
 
 class ScrollHome extends StatefulWidget {
-  const ScrollHome({super.key, this.existing = const []});
+  const ScrollHome({super.key, this.existing = const [], this.overlay = false});
+
+  final bool overlay;
 
   final List<SshSessionInfo> existing;
 
@@ -96,7 +98,15 @@ class _ScrollHomeState extends State<ScrollHome> {
         _profile = profile;
         _session = existing;
         _connecting = existing != null;
+        if (widget.overlay) {
+          _floating = true;
+          _expanded = false;
+          _width = .045;
+        }
       });
+      // An overlay attaches only to an existing session; it must not
+      // start a second connection or launch Activity-only profile routes.
+      if (widget.overlay) return;
       if (profile == null) {
         await _connections();
       } else {
