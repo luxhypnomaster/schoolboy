@@ -1,0 +1,43 @@
+name: Schoolboy lifecycle
+on:
+  push:
+    branches: [fix/schoolboy-session-lifecycle]
+  workflow_dispatch:
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          sudo useradd -m -s /bin/bash schoolboy
+          sudo install -m 755 linux/schoolboy/schoolboy /usr/local/bin/schoolboy
+          sudo -u schoolboy -H bash -s <<'TEST'
+          set -eux
+          mkdir -p ~/.pi/agent/bin
+          cat > ~/.pi/agent/bin/pi <<'PI'
+          #!/bin/bash
+          if [[ ${1:-} == --help ]]; then echo --session-dir; exit 0; fi
+          printf '%s\n' "$@" > "$HOME/last-args"
+          exec sleep 600
+          PI
+          chmod +x ~/.pi/agent/bin/pi
+          schoolboy start
+          tmux has-session -t '=schoolboy'
+          first=$(tmux display-message -p -t '=schoolboy' '#{session_id}')
+          schoolboy start
+          test "$first" = "$(tmux display-message -p -t '=schoolboy' '#{session_id}')"
+          mkdir -p ~/.pi/agent/sessions
+          echo old > ~/.pi/agent/sessions/history
+          schoolboy restart
+          test "$first" != "$(tmux display-message -p -t '=schoolboy' '#{session_id}')"
+          grep -Fx -- --session-dir ~/last-args
+          test "$(cat ~/.pi/agent/sessions/history)" = old
+          test "$(tmux list-sessions -F '#{session_name}')" = schoolboy
+          schoolboy stop
+          ! tmux has-session -t '=schoolboy'
+          schoolboy start
+          tmux has-session -t '=schoolboy'
+          schoolboy stop
+          TEST
