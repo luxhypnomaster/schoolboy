@@ -69,7 +69,7 @@ internal class ScrollWindow(private val activity: MainActivity) {
         val current = view
         if (current != null) {
             manager.updateViewLayout(current, params)
-            if (edgeAnchor) activity.moveTaskToBack(true)
+            if (activity.hasWindowFocus()) activity.moveTaskToBack(true)
             return
         }
 
