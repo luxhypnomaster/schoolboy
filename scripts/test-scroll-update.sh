@@ -6,9 +6,17 @@ app_data=/data/user/0/$app
 a=$1
 b=$2
 
-adb wait-for-device
-adb root
-adb wait-for-device
+adb() {
+  "${ANDROID_HOME:?}/platform-tools/adb" -s "${ANDROID_SERIAL:-emulator-5554}" "$@"
+}
+
+for attempt in {1..12}; do
+  if [[ "$(adb shell id -u 2>/dev/null | tr -d '\r')" == 0 ]]; then
+    break
+  fi
+  adb root || true
+  sleep 4
+done
 test "$(adb shell id -u | tr -d '\r')" = 0
 
 adb install "$a"
@@ -23,8 +31,9 @@ adb shell chown "$uid:$uid" "$app_data/files" "$app_data/app_flutter" "$app_data
 adb shell "printf '%s' '{\"height\":0.63,\"pink\":true,\"disconnected\":true}' > '$app_data/files/scroll.json'"
 adb shell "printf '%s' '[{\"target\":\"fixture@example.invalid\",\"connectionType\":\"ssh\"}]' > '$app_data/app_flutter/connections.json'"
 adb shell "printf '%s' '{}' > '$app_data/app_flutter/known_hosts.json'"
-fixture_key=$(mktemp -u "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/scroll-update-key.XXXXXXXX")
-trap 'rm -f "$fixture_key" "$fixture_key.pub"' EXIT
+fixture_dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/scroll-update-key.XXXXXXXX")
+fixture_key="$fixture_dir/key"
+trap 'rm -f "$fixture_key" "$fixture_key.pub"; rmdir "$fixture_dir"' EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$fixture_key"
 adb push "$fixture_key" "$app_data/app_flutter/ssh_keys/update-fixture" >/dev/null
 adb shell "chown '$uid:$uid' '$app_data/files/scroll.json' '$app_data/app_flutter/connections.json' '$app_data/app_flutter/known_hosts.json' '$app_data/app_flutter/ssh_keys/update-fixture'"

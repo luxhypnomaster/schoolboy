@@ -23,16 +23,20 @@ on:
         description: Reuse the verified APK from an existing workflow run
         type: string
         default: ''
+      update_only:
+        description: Build two x86-64 APKs and test the in-place update
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: scroll-apk-${{ inputs.publish_run != '' && 'recover-publication' || (inputs.baseline && 'baseline' || 'scroll') }}
+  group: scroll-apk-${{ inputs.update_only && 'android-update' || inputs.publish_run != '' && 'recover-publication' || (inputs.baseline && 'baseline' || 'scroll') }}
 
 jobs:
   build:
-    if: inputs.publish_run == ''
+    if: inputs.publish_run == '' && !inputs.update_only
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -89,7 +93,7 @@ jobs:
 
   publish:
     if: >-
-      always() && inputs.publish && !inputs.baseline && github.ref == 'refs/heads/main'
+      always() && inputs.publish && !inputs.baseline && !inputs.update_only && github.ref == 'refs/heads/main'
       && (inputs.publish_run != '' || (needs.build.result == 'success' && needs.compatibility.result == 'success'))
     needs: [build, compatibility]
     runs-on: ubuntu-24.04
@@ -152,7 +156,7 @@ jobs:
           fi
 
   compatibility:
-    if: ${{ !inputs.baseline && inputs.publish_run == '' }}
+    if: ${{ !inputs.baseline && !inputs.update_only && inputs.publish_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -176,7 +180,7 @@ jobs:
             "$RUNNER_TEMP/iroh-ssh.linux" rust/target/debug/examples/scroll_compat
 
   android-update:
-    if: inputs.publish && !inputs.baseline && inputs.publish_run == ''
+    if: (inputs.publish || inputs.update_only) && !inputs.baseline && inputs.publish_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -214,16 +218,24 @@ jobs:
           scripts/build-scroll.sh "$VERSION_NAME" "$VERSION_CODE" "$RUNNER_TEMP/scroll-b"
           echo "SCROLL_PROBE_A=$RUNNER_TEMP/scroll-a/scroll-${VERSION_NAME}-a-x86_64.apk" >> "$GITHUB_ENV"
           echo "SCROLL_PROBE_B=$RUNNER_TEMP/scroll-b/scroll-${VERSION_NAME}-x86_64.apk" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scroll-x86-update-pair
+          path: |
+            ${{ runner.temp }}/scroll-a/
+            ${{ runner.temp }}/scroll-b/
+          retention-days: 30
+          if-no-files-found: error
       - name: Enable KVM for the Android emulator
         run: |
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 36
-          target: google_apis
+          api-level: 35
+          target: default
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -writable-system
           script: scripts/test-scroll-update.sh "$SCROLL_PROBE_A" "$SCROLL_PROBE_B"
