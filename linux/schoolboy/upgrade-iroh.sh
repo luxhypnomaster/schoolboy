@@ -69,15 +69,26 @@ key_snapshot() {
     find "$d" -maxdepth 1 -type f -print0 | sort -z | xargs -0 -r sha256sum
   done
 }
+umask 077
+install -d -m 700 /var/lib/schoolboy/upgrade-backups
+vault=$(mktemp -d /var/lib/schoolboy/upgrade-backups/keys.XXXXXXXX)
+roots=("$keydir" /etc/ssh)
+[[ ! -d "$home/.ssh" || "$keydir" == "$home/.ssh" ]] || roots+=("$home/.ssh")
+tar --acls --xattrs --numeric-owner -cpf "$vault/keys.tar" -- "${roots[@]}"
 keys_before=$(key_snapshot)
+echo "Protected local backup: $vault"
 before=$(identity "$old")
 [[ -n $before && $before == "$(identity "$stage")" ]]
 backup="$old.backup-$(date +%Y%m%d-%H%M%S)"
 cp -a -- "$old" "$backup"
 rollback() {
   "${ctl[@]}" stop "$unit" || true
-  cp -a -- "$backup" "$old"
-  "${ctl[@]}" start "$unit"
+  cp -a -- "$backup" "$old" || return 1
+  tar --acls --xattrs --numeric-owner -xpf "$vault/keys.tar" -C / || return 1
+  [[ "$(key_snapshot)" == "$keys_before" ]] || { echo "Rollback key verification failed"; return 1; }
+  "${ctl[@]}" start "$unit" || return 1
+  [[ "$(identity "$old")" == "$before" ]] || return 1
+  echo "Rollback verified"
 }
 "${ctl[@]}" stop "$unit"
 if ! mv -f -- "$stage" "$old" || ! "${ctl[@]}" start "$unit"; then rollback; exit 1; fi
