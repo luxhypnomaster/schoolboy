@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 class ScrollPreferences {
   String? target;
+  String? overlaySessionId;
   String tmux = '';
   bool disconnected = false;
   bool floating = true;
@@ -27,6 +28,7 @@ class ScrollPreferences {
     final value = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
     return result
       ..target = value['target'] as String?
+      ..overlaySessionId = value['overlaySessionId'] as String?
       ..tmux = value['tmux'] as String? ?? ''
       ..disconnected = value['disconnected'] == true
       ..floating = value['floating'] != false
@@ -46,6 +48,7 @@ class ScrollPreferences {
   Future<void> save() {
     final snapshot = jsonEncode({
       'target': target,
+      'overlaySessionId': overlaySessionId,
       'tmux': tmux,
       'disconnected': disconnected,
       'floating': floating,
