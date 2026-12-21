@@ -16,6 +16,7 @@ object ScrollDiagnostics {
     private const val NAME = "SKL-DIAG.txt"
     private const val LIMIT = 5L * 1024 * 1024
     private var target: Uri? = null
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     @Synchronized
     fun record(context: Context, event: String, size: Long? = null) {
@@ -55,8 +56,12 @@ object ScrollDiagnostics {
     fun register(messenger: BinaryMessenger, context: Context) {
         MethodChannel(messenger, "schoolboy/diag").setMethodCallHandler { call, result ->
             if (call.method != "record") { result.notImplemented(); return@setMethodCallHandler }
-            record(context.applicationContext, call.argument<String>("event") ?: "", call.argument<Number>("size")?.toLong())
-            result.success(null)
+            val event = call.argument<String>("event") ?: ""
+            val size = call.argument<Number>("size")?.toLong()
+            io.execute {
+                record(context.applicationContext, event, size)
+                android.os.Handler(android.os.Looper.getMainLooper()).post { result.success(null) }
+            }
         }
     }
 }
