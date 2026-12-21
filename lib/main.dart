@@ -1,3 +1,4 @@
+import 'package:iroh_ssh_app/services/scroll_diag.dart';
 import 'dart:async';
 import 'dart:io' show Platform;
 
@@ -13,6 +14,8 @@ import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ScrollDiag.install();
+  ScrollDiag.event('APP_START');
   await RustLib.init();
 
   if (Platform.isAndroid && !await FlutterOverlayWindow.isActive()) {
@@ -26,6 +29,8 @@ Future<void> main() async {
 @pragma('vm:entry-point')
 Future<void> overlayMain() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ScrollDiag.install();
+  ScrollDiag.event('OVERLAY_START');
   await RustLib.init();
   runApp(MaterialApp(
     debugShowCheckedModeBanner: false,
