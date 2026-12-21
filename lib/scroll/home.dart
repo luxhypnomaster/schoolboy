@@ -52,7 +52,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   bool _gesturing = false;
   bool _selecting = false;
   bool _editorOpen = false;
-  bool _resumeFloating = false;
   bool _clipboardBusy = false;
   double _width = 1;
   Offset? _swipeStart;
@@ -115,6 +114,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _openMenuWindow() async {
     if (!widget.overlay) return;
     if (_menuDepth++ == 0) {
+      if (mounted) setState(() {});
       await ScrollAndroid.window(width: 1, height: 1, edgeY: _prefs.edgeY, edgeAnchor: false, serviceMenu: true);
       await ScrollAndroid.focus(true);
     }
@@ -123,6 +123,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _closeMenuWindow() async {
     if (!widget.overlay || _menuDepth == 0) return;
     if (--_menuDepth == 0) {
+      if (mounted) setState(() {});
       await ScrollAndroid.focus(false);
       await _resize();
     }
@@ -246,7 +247,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
             (item) =>
                 item.kind == TabKind.terminal &&
                 (widget.overlay
-                    ? item.sessionId == preferences.overlaySessionId
+                    ? (item.sessionId == preferences.overlaySessionId || (preferences.overlaySessionId == null && item.displayName == preferences.target))
                     : item.displayName == preferences.target),
           )
           .firstOrNull;
@@ -260,7 +261,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       // An overlay attaches only to an existing session; it must not
       // start a second connection or launch Activity-only profile routes.
       if (widget.overlay && existing == null && !preferences.disconnected && profile != null) {
-        await _connectSaved();
+        unawaited(_connectSaved());
       }
       if (widget.overlay) return;
       if (profile == null) {
@@ -287,7 +288,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       case 'showScroll':
         if (_floating) await _setExpanded(true);
       case 'shownActivity':
-        if (mounted && _floating) setState(() => _floating = false);
+        break;
       case 'sharedFile':
         if (_preferences != null) await _receiveSharedFile();
       case 'fileError':
@@ -455,7 +456,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<void> _connections() async {
     if (_profileRoute || !mounted) return;
-    final restore = _floating;
     _profileRoute = true;
     try {
       await _openMenuWindow();
@@ -495,7 +495,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         _accept(result, switchProfile: true);
         return;
       }
-      if (restore && _prefs.floating) await _showFloating();
     } finally {
       _profileRoute = false;
       await _closeMenuWindow();
@@ -860,7 +859,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _editDraft([Terminal? terminal]) async {
     if (_editorOpen || !mounted) return;
     _editorOpen = true;
-    _resumeFloating = _floating;
     await _openMenuWindow();
     if (!mounted) return;
     final submitted = await showDialog<bool>(
@@ -1037,6 +1035,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _notice('Поставьте метки начала и конца долгими нажатиями в терминале.');
       return;
     }
+    await _openMenuWindow();
     final action = await showMenu<String>(
       context: context,
       position: const RelativeRect.fromLTRB(12, 72, 12, 12),
@@ -1046,6 +1045,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         PopupMenuItem(value: 'share', child: Text('Поделиться TXT')),
       ],
     );
+    await _closeMenuWindow();
     switch (action) {
       case 'parts':
         setState(() {
@@ -1218,7 +1218,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Widget _chrome(Terminal? terminal) {
     _liveTerminal = terminal;
-    final showStrip = widget.overlay && _floating && !_expanded;
+    final showStrip = widget.overlay && _floating && !_expanded && _menuDepth == 0;
     final hidePanel = showStrip;
     return Listener(
       onPointerDown: (event) { if (!hidePanel && _menuDepth == 0 && !_selecting && _swipePointer == null) { _swipePointer = event.pointer; _swipeStart = event.position; } else { _swipeStart = null; } },
@@ -1237,7 +1237,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                   10,
                   17,
                   16,
-                  _prefs.opacity,
+                  _menuDepth > 0 ? 1.0 : _prefs.opacity,
                 ),
               ),
               child: SafeArea(
@@ -1272,19 +1272,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                           ),
                           _icon(Icons.settings, 'Настройки', _settings),
                           _icon(
-                            _floating
-                                ? Icons.keyboard_double_arrow_right
-                                : Icons.picture_in_picture_alt,
-                            _floating ? 'Свернуть' : 'Плавающий режим',
-                            () {
-                              if (_floating) {
-                                _setExpanded(false);
-                              } else {
-                                _prefs.floating = true;
-                                _save();
-                                _showFloating(request: true);
-                              }
-                            },
+                            Icons.keyboard_double_arrow_right,
+                            'Свернуть',
+                            () => _setExpanded(false),
                           ),
                         ],
                       ),
