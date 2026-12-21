@@ -14,6 +14,11 @@ jobs:
         with:
           flutter-version: '3.47.5'
       - run: flutter pub get --enforce-lockfile
+      - name: Install SSH test fixture dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ssh-test"
+          "$RUNNER_TEMP/ssh-test/bin/pip" install paramiko
+          echo "SSH_AUTH_PYTHON=$RUNNER_TEMP/ssh-test/bin/python" >> "$GITHUB_ENV"
       - run: flutter test
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings lib/scroll/android_bridge.dart lib/scroll/home.dart
   build:
