@@ -1,3 +1,4 @@
+import 'package:iroh_ssh_app/services/scroll_diag.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File, Platform;
@@ -383,6 +384,7 @@ class TerminalTabState extends State<TerminalTab>
           final bytes = base64Decode(event.dataBase64);
           _ipcStdoutController?.add(Uint8List.fromList(bytes));
         case ReplayEvent() when event.sessionId == widget.session.sessionId:
+          ScrollDiag.event('REPLAY_RECEIVE', event.dataBase64.length);
           if (!_replayReceived) {
             _replayReceived = true;
             lastOutputAt = DateTime.now();
@@ -425,13 +427,14 @@ class TerminalTabState extends State<TerminalTab>
           }
         case ShellReadyEvent()
             when event.sessionId == widget.session.sessionId:
+          ScrollDiag.event('TERMINAL_READY');
           _shellReady = true;
           if (mounted) setState(() => _connected = true);
           if (_ownership.isCompleted || widget.scrollBuilder == null) widget.onShellReady?.call();
         default:
           break;
       }
-    } catch (_) {}
+    } catch (_) { ScrollDiag.event('TERMINAL_EVENT_ERROR'); }
   }
 
   void _handleIpcTerminalInput(String data) {
