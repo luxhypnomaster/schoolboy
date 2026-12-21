@@ -53,3 +53,24 @@ jobs:
           name: scroll-r7-arm64
           path: build/scroll-release/
           if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: scroll-r7-arm64
+          path: release
+      - name: Verify and publish signed candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(cat release/source-commit.txt)" = "$GITHUB_SHA"
+          grep -F "package: name='io.github.luxhypnomaster.scroll' versionCode='13' versionName='0.1.11'" release/package.txt
+          grep -F "Signer #1 certificate SHA-256 digest: $(cat docs/signing-certificate.sha256)" release/certificate.txt
+          (cd release && sha256sum --strict -c SHA256SUMS)
+          gh release create scroll-v0.1.11 release/scroll-0.1.11-arm64-v8a.apk release/SHA256SUMS release/certificate.txt release/package.txt release/source-commit.txt --target "$GITHUB_SHA" --prerelease --title "Свиток 0.1.11" --notes "R7 connection candidate. Existing package and signing certificate preserved. Physical Android pairing and in-place update acceptance pending."
