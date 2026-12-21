@@ -4,13 +4,13 @@ import android.content.Intent
 import com.pravera.flutter_foreground_task.FlutterForegroundTaskPlugin
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.android.RenderMode
-import io.flutter.embedding.android.TransparencyMode
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
     override fun getRenderMode(): RenderMode = RenderMode.texture
-    override fun getTransparencyMode(): TransparencyMode = TransparencyMode.transparent
+    override fun getBackgroundMode(): io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode =
+        io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode.transparent
 
 
     companion object {
