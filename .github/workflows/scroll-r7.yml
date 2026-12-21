@@ -1,76 +1,37 @@
-name: Scroll R7 connection candidate
+name: Publish verified Scroll 0.1.11
 on:
   push:
     branches: [feat/scroll-r7-connect]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+  actions: read
 jobs:
-  verify:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.5'
-      - run: flutter pub get --enforce-lockfile
-      - run: flutter test test/schoolboy_pairing_test.dart test/session_disconnect_test.dart test/connection_target_test.dart
-  build:
-    needs: verify
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.5'
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
-          targets: aarch64-linux-android
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
-      - name: Build signed candidate
-        env:
-          SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
-          SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
-        run: |
-          umask 077
-          export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
-          trap 'rm -f "$SCROLL_KEYSTORE_PATH"' EXIT
-          test -n "$SCROLL_KEYSTORE" && test -n "$SCROLL_KEYSTORE_PASSWORD"
-          printf '%s' "$SCROLL_KEYSTORE" | base64 --decode > "$SCROLL_KEYSTORE_PATH"
-          unset SCROLL_KEYSTORE
-          scripts/build-scroll.sh 0.1.11 13
-      - uses: actions/upload-artifact@v4
-        with:
-          name: scroll-r7-arm64
-          path: build/scroll-release/
-          if-no-files-found: error
   publish:
-    needs: build
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: e4458d1e4406a213f6c5485a5781e861bf5f5367
+      - name: Verify original run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run view 50819115342 --json headSha,conclusion,jobs | jq -e '.headSha == "e4458d1e4406a213f6c5485a5781e861bf5f5367" and .conclusion == "success" and ([.jobs[] | select((.name == "verify" or .name == "build") and .conclusion == "success")] | length == 2)'
       - uses: actions/download-artifact@v4
         with:
           name: scroll-r7-arm64
           path: release
-      - name: Verify and publish signed candidate
+          run-id: 50819115342
+          github-token: ${{ github.token }}
+      - name: Verify and publish original signed APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(cat release/source-commit.txt)" = "$GITHUB_SHA"
+          source=e4458d1e4406a213f6c5485a5781e861bf5f5367
+          test "$(cat release/source-commit.txt)" = "$source"
           grep -F "package: name='io.github.luxhypnomaster.scroll' versionCode='13' versionName='0.1.11'" release/package.txt
           grep -F "Signer #1 certificate SHA-256 digest: $(cat docs/signing-certificate.sha256)" release/certificate.txt
           (cd release && sha256sum --strict -c SHA256SUMS)
-          gh release create scroll-v0.1.11 release/scroll-0.1.11-arm64-v8a.apk release/SHA256SUMS release/certificate.txt release/package.txt release/source-commit.txt --target "$GITHUB_SHA" --prerelease --title "Свиток 0.1.11" --notes "R7 connection candidate. Existing package and signing certificate preserved. Physical Android pairing and in-place update acceptance pending."
+          gh release create scroll-v0.1.11 release/scroll-0.1.11-arm64-v8a.apk release/SHA256SUMS release/certificate.txt release/package.txt release/source-commit.txt --target "$source" --prerelease --title "Свиток 0.1.11" --notes "Original signed APK from successful run 50819115342. Physical Android pairing and in-place update acceptance pending."
