@@ -166,11 +166,11 @@ jobs:
           sudo -u schoolboy -H timeout 45s /usr/local/libexec/schoolboy/schoolboy-pair > /tmp/qr-test.log 2>&1 &
           p=$!
           for i in {1..35}; do
-            if grep -q 'Отсканируйте QR' /tmp/qr-test.log && grep -q '▀\|█' /tmp/qr-test.log; then break; fi
+            if grep -q 'Отсканируйте QR' /tmp/qr-test.log && grep -Eq '▀|█' /tmp/qr-test.log; then break; fi
             sleep 1
           done
           grep -q 'Отсканируйте QR' /tmp/qr-test.log
-          grep -q '▀\|█' /tmp/qr-test.log
+          grep -Eq '▀|█' /tmp/qr-test.log
           ! sudo -u schoolboy -H tmux has-session -t '=schoolboy'
           wait "$p" || test "$?" = 124
           python3 scripts/test-schoolboy-pair.py rust/target/release/schoolboy-pair-wire rust/target/release/examples/scroll_compat
