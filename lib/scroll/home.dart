@@ -108,6 +108,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       await ScrollAndroid.background();
       return;
     }
+    await FlutterForegroundTask.requestNotificationPermission();
+    if (!mounted) return;
     await _showFloating(request: true);
   }
 
@@ -264,16 +266,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         unawaited(_connectSaved());
       }
       if (widget.overlay) return;
-      if (profile == null) {
-        await _connections();
-      } else {
-        if (existing == null && !preferences.disconnected) {
-          await _connectSaved();
-        } else if (existing != null && preferences.floating && await ScrollAndroid.canFloat()) {
-          await _showFloating();
-        }
-      }
-      await _receiveSharedFile();
     } catch (error) {
       if (!mounted) return;
       setState(() => _preferences ??= ScrollPreferences());
@@ -1231,13 +1223,15 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           offstage: hidePanel,
           child: IgnorePointer(
             ignoring: hidePanel,
-            child: DecoratedBox(
+            child: ColoredBox(
+              color: _menuDepth > 0 ? const Color(0xff101817) : Colors.transparent,
+              child: DecoratedBox(
               decoration: BoxDecoration(
                 color: Color.fromRGBO(
                   10,
                   17,
                   16,
-                  _menuDepth > 0 ? 1.0 : _prefs.opacity,
+                  _prefs.opacity,
                 ),
               ),
               child: SafeArea(
@@ -1393,6 +1387,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               ),
             ),
           ),
+        ),
         ),
         if (hidePanel) _strip(),
       ],
