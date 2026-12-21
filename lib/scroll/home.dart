@@ -55,6 +55,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   bool _resumeFloating = false;
   bool _clipboardBusy = false;
   double _width = 1;
+  double _swipeDistance = 0;
+  Terminal? _liveTerminal;
   double _layoutScreenHeight = 600;
   StreamSubscription<dynamic>? _overlayMessages;
   Completer<void>? _overlayReleased;
@@ -87,6 +89,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     ScrollAndroid.listen(_onAndroid);
     _overlayMessages = FlutterOverlayWindow.overlayListener.listen(_onOverlayMessage);
     if (widget.overlay) {
+      final display = WidgetsBinding.instance.platformDispatcher.views.first.display;
+      _layoutScreenHeight = display.size.height / display.devicePixelRatio;
       _preferences = ScrollPreferences();
       _floating = true;
       _expanded = false;
@@ -406,7 +410,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _setExpanded(bool expanded) async {
     if (!expanded) {
       FocusManager.instance.primaryFocus?.unfocus();
-      await ScrollAndroid.focus(false);
+      try { await ScrollAndroid.focus(false); } on PlatformException catch (_) {}
     }
     if (!mounted) return;
     setState(() {
@@ -724,7 +728,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                 title: Text('Высота окна — ${(_prefs.height * 100).round()}%'),
                 subtitle: Slider(
                   value: _prefs.height,
-                  min: .24,
+                  min: .08,
                   max: .88,
                   onChanged: (value) => update(() => _prefs.height = value),
                 ),
@@ -848,7 +852,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _resumeFloating = _floating;
     if (_floating) await ScrollAndroid.focus(true);
     if (!mounted) return;
-    await showDialog<void>(
+    final submitted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Поручение'),
@@ -894,19 +898,24 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final target = terminal ?? _liveTerminal;
+              if (_draft.text.isEmpty || (target != null && _sendDraft(target))) {
+                Navigator.pop(context, true);
+              } else if (target == null || !_ready) {
+                _notice('Школьник не подключён.');
+              }
+            },
             child: const Text('Готово'),
           ),
-          if (_ready && terminal != null)
-            FilledButton(
-              onPressed: () {
-                if (_sendDraft(terminal)) Navigator.pop(context);
-              },
-              child: const Text('Вставить в Pi'),
-            ),
         ],
       ),
     );
+    if (submitted != true) _draft.clear();
     _editorOpen = false;
     if (_floating) await ScrollAndroid.focus(false);
     if (mounted && _resumeFloating && _prefs.floating) await _showFloating();
@@ -921,8 +930,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         bracketed: terminal.bracketedPasteMode,
       );
       terminal.paste(text);
+      terminal.keyInput(TerminalKey.enter);
       _draft.clear();
-      _notice('Текст передан в терминал. Enter отправляется отдельно.');
+      _notice('Поручение отправлено.');
       return true;
     } on FormatException catch (error) {
       _notice(error.message.toString());
@@ -1044,7 +1054,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     VoidCallback? onTap, {
     VoidCallback? onLongPress,
   }) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 2),
+    padding: const EdgeInsets.symmetric(horizontal: 1),
     child: OutlinedButton(
       onPressed: onTap,
       onLongPress: onLongPress,
@@ -1052,14 +1062,15 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         foregroundColor: Colors.white,
         backgroundColor: const Color(0xff293836),
         disabledBackgroundColor: const Color(0xff1a2524),
-        minimumSize: const Size(38, 42),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(16, 16),
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        visualDensity: VisualDensity.compact,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         side: const BorderSide(color: Color(0xff4a5b59)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-        textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(3)),
+        textStyle: const TextStyle(fontSize: 8, fontWeight: FontWeight.w600),
       ),
-      child: Text(label, maxLines: 1),
+      child: label == '⌨' ? const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.crop_square, size: 7), Icon(Icons.crop_square, size: 7)]) : Text(label, maxLines: 1),
     ),
   );
 
@@ -1104,7 +1115,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       ];
     }
     return SizedBox(
-      height: 44,
+      height: 18,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -1117,8 +1128,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     onPressed: onTap,
     tooltip: label,
     padding: EdgeInsets.zero,
-    constraints: const BoxConstraints.tightFor(width: 42, height: 40),
-    iconSize: 19,
+    constraints: const BoxConstraints.tightFor(width: 24, height: 20),
+    iconSize: 12,
     icon: Icon(icon),
   );
 
@@ -1129,8 +1140,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       onTap: () => _setExpanded(true),
       onVerticalDragUpdate: (event) {
         _prefs.edgeY =
-            (_prefs.edgeY + event.delta.dy / max(200, _layoutScreenHeight - 72))
-                .clamp(0, 1);
+            (_prefs.edgeY + event.delta.dy / max(200, _layoutScreenHeight - 18))
+                .clamp(.75, .98);
         _scheduleResize();
       },
       onVerticalDragEnd: (_) => _save(),
@@ -1144,15 +1155,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       onHorizontalDragEnd: (event) =>
           _setExpanded(_width > .24 || (event.primaryVelocity ?? 0) < -250),
       onHorizontalDragCancel: () => _setExpanded(false),
-      child: Container(
-        width: 24,
-        height: 72,
-        alignment: Alignment.centerRight,
-        color: const Color(0x9939ff14),
-        child: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 3),
-          child: Icon(Icons.chevron_left, size: 12, color: scrollGreen),
-        ),
+      child: SizedBox(
+        width: 12,
+        height: 18,
+        child: Align(alignment: Alignment.centerRight, child: Container(width: 3, height: 16, color: const Color(0x9939ff14))),
       ),
     ),
   );
@@ -1201,6 +1207,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Widget _chrome(Terminal? terminal) {
+    _liveTerminal = terminal;
     final showStrip = widget.overlay && _floating && !_expanded;
     final hidePanel = showStrip;
     return Stack(
@@ -1229,25 +1236,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                   children: [
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onHorizontalDragUpdate: _floating
-                          ? (event) {
-                              setState(() {
-                                _gesturing = true;
-                                _width = (_width - event.delta.dx / 350).clamp(
-                                  .045,
-                                  1.0,
-                                );
-                              });
-                            }
-                          : null,
-                      onHorizontalDragEnd: _floating
-                          ? (event) => _setExpanded(
-                              _width > .85 && (event.primaryVelocity ?? 0) < 250,
-                            )
-                          : null,
-                      onHorizontalDragCancel: _floating
-                          ? () => _setExpanded(true)
-                          : null,
+                      onHorizontalDragStart: _floating ? (_) => _swipeDistance = 0 : null,
+                      onHorizontalDragUpdate: _floating ? (event) => _swipeDistance += event.delta.dx : null,
+                      onHorizontalDragEnd: _floating ? (event) {
+                        if (_swipeDistance > 16 || (event.primaryVelocity ?? 0) > 120) _setExpanded(false);
+                      } : null,
                       child: Row(
                         children: [
                           _icon(
@@ -1264,7 +1257,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: _ready ? scrollGreen : Colors.white70,
-                                fontSize: 12,
+                                fontSize: 10,
                               ),
                             ),
                           ),
@@ -1340,28 +1333,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                       ),
                                     ),
                                   ),
-                                if (terminal != null &&
-                                    _ready &&
-                                    _history == null)
-                                  Align(
-                                    alignment: Alignment.bottomLeft,
-                                    child: _icon(
-                                      _readingHistory
-                                          ? Icons.hourglass_empty
-                                          : Icons.history,
-                                      'История tmux',
-                                      _openHistory,
-                                    ),
-                                  ),
-                                if (terminal != null)
-                                  Align(
-                                    alignment: Alignment.bottomRight,
-                                    child: _icon(
-                                      Icons.vertical_align_bottom,
-                                      'Вернуться к текущему выводу',
-                                      _live,
-                                    ),
-                                  ),
+
                               ],
                             ),
                           ),
@@ -1375,7 +1347,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                               ),
                               onVerticalDragEnd: (_) => _save(),
                               child: const SizedBox(
-                                width: 24,
+                                width: 10,
                                 child: Center(
                                   child: VerticalDivider(
                                     width: 4,
@@ -1387,6 +1359,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                         ],
                       ),
                     ),
+                    if (terminal != null) SizedBox(height: 20, child: Row(children: [
+                      if (_ready && _history == null) _icon(_readingHistory ? Icons.hourglass_empty : Icons.history, 'История tmux', _openHistory),
+                      const Spacer(),
+                      _icon(Icons.vertical_align_bottom, 'Вернуться к текущему выводу', _live),
+                    ])),
                     _toolbar(terminal),
                     if (_floating)
                       GestureDetector(
@@ -1396,13 +1373,13 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                             () => _prefs.height =
                                 (_prefs.height +
                                         event.delta.dy / _layoutScreenHeight)
-                                    .clamp(.24, .88),
+                                    .clamp(.08, .88),
                           );
                           _scheduleResize();
                         },
                         onVerticalDragEnd: (_) => _save(),
                         child: const SizedBox(
-                          height: 19,
+                          height: 8,
                           width: 120,
                           child: Center(
                             child: SizedBox(
