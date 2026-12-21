@@ -25,9 +25,10 @@ Future<void> main() async {
 @pragma('vm:entry-point')
 Future<void> overlayMain() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MaterialApp(
+  runApp(MaterialApp(
     debugShowCheckedModeBanner: false,
-    home: ScrollHome(existing: [], overlay: true),
+    theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: Colors.transparent, canvasColor: Colors.transparent),
+    home: const ScrollHome(existing: [], overlay: true),
   ));
 }
 
@@ -136,6 +137,8 @@ class _IrohSshAppState extends State<IrohSshApp> {
         colorSchemeSeed: const Color(0xFF6C5CE7),
         useMaterial3: true,
         brightness: Brightness.dark,
+        scaffoldBackgroundColor: Platform.isAndroid ? Colors.transparent : null,
+        canvasColor: Platform.isAndroid ? Colors.transparent : null,
       ),
       home: Platform.isAndroid
           ? ScrollHome(existing: _existingSessions ?? const [], overlay: widget.overlay)
