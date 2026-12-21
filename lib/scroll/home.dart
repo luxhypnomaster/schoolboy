@@ -241,6 +241,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           await _showFloating();
         }
       }
+      if (preferences.floating && !_floating && await ScrollAndroid.canFloat()) {
+        await _showFloating();
+      }
       await _receiveSharedFile();
     } catch (error) {
       if (!mounted) return;
@@ -324,7 +327,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _prefs.overlaySessionId = _session?.sessionId;
       await _prefs.save();
       if (!mounted) return;
-      _layoutScreenHeight = MediaQuery.sizeOf(context).height;
+      final display = WidgetsBinding.instance.platformDispatcher.views.first.display;
+      _layoutScreenHeight = display.size.height / display.devicePixelRatio;
       await ScrollAndroid.window(width: .045, height: _prefs.height, edgeY: _prefs.edgeY, edgeAnchor: true);
       if (!mounted) return;
       setState(() {
@@ -567,7 +571,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _profile = list
         .where((item) => item.target == session.displayName)
         .firstOrNull;
-    if (_prefs.floating && !_floating && !_profileRoute) {
+    if (!widget.overlay && _prefs.floating && !_floating && !_profileRoute) {
       await _showFloating(request: true);
     }
   }
@@ -1140,7 +1144,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       onTap: () => _setExpanded(true),
       onVerticalDragUpdate: (event) {
         _prefs.edgeY =
-            (_prefs.edgeY + event.delta.dy / max(200, _layoutScreenHeight - 18))
+            (_prefs.edgeY + event.delta.dy / max(200, _layoutScreenHeight - 216))
                 .clamp(.75, .98);
         _scheduleResize();
       },
@@ -1156,9 +1160,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           _setExpanded(_width > .24 || (event.primaryVelocity ?? 0) < -250),
       onHorizontalDragCancel: () => _setExpanded(false),
       child: SizedBox(
-        width: 12,
-        height: 18,
-        child: Align(alignment: Alignment.centerRight, child: Container(width: 3, height: 16, color: const Color(0x9939ff14))),
+        width: 24,
+        height: 216,
+        child: Align(alignment: Alignment.centerRight, child: Container(width: 6, height: 192, color: const Color(0x9939ff14))),
       ),
     ),
   );
@@ -1379,8 +1383,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                         },
                         onVerticalDragEnd: (_) => _save(),
                         child: const SizedBox(
-                          height: 8,
-                          width: 120,
+                          height: 24,
+                          width: double.infinity,
                           child: Center(
                             child: SizedBox(
                               width: 48,
