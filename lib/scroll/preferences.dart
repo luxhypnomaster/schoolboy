@@ -12,7 +12,13 @@ class ScrollPreferences {
   bool pink = false;
   double height = .5;
   double opacity = .92;
-  double edgeY = .65;
+  static const defaultEdgeY = .65;
+  double edgeY = defaultEdgeY;
+
+  static double edgeYFromJson(Map<String, dynamic> value) =>
+      value['edgeGeometryVersion'] == 2
+          ? (value['edgeY'] as num? ?? defaultEdgeY).toDouble().clamp(.35, .98)
+          : defaultEdgeY;
   double fontSize = 10;
   int clipBytes = 192 * 1024;
 
@@ -36,7 +42,8 @@ class ScrollPreferences {
       ..height = (value['height'] as num? ?? .5).toDouble().clamp(.08, .88)
       ..opacity = (value['opacity'] as num? ?? .92).toDouble().clamp(.08, 1.0)
       ..fontSize = (value['fontSize'] as num? ?? 10).toDouble().clamp(8, 28)
-      ..edgeY = (value['edgeY'] as num? ?? (1 - (1 - (value['edgeYLower'] as num? ?? .8)) * 1.75)).toDouble().clamp(.35, .98)
+      // Migrate pre-0.1.13 installations once to the agreed position.
+      ..edgeY = edgeYFromJson(value)
       ..clipBytes = (value['clipBytes'] as int? ?? 192 * 1024).clamp(
         16384,
         384 * 1024,
@@ -56,6 +63,7 @@ class ScrollPreferences {
       'height': height,
       'opacity': opacity,
       'edgeY': edgeY,
+      'edgeGeometryVersion': 2,
       'fontSize': fontSize,
       'clipBytes': clipBytes,
     });

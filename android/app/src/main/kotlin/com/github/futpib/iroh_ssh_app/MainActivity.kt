@@ -21,11 +21,12 @@ class MainActivity : FlutterFragmentActivity() {
     private fun withVisibleActivity(result: MethodChannel.Result, action: () -> Unit) {
         if (resumed) { action(); return }
         check(pendingFileAction == null) { "Диалог файлов уже ожидает запуска." }
-        pendingFileAction = {
+        val pending: () -> Unit = {
             try { action() } catch (error: Exception) {
                 result.error("scroll_android", error.message, null)
             }
         }
+        pendingFileAction = pending
         try {
             startActivity(Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -35,9 +36,9 @@ class MainActivity : FlutterFragmentActivity() {
             throw error
         }
         android.os.Handler(mainLooper).postDelayed({
-            if (pendingFileAction != null) {
+            if (pendingFileAction === pending) {
                 pendingFileAction = null
-                result.error("scroll_activity_timeout", "Откройте Свиток для файловой операции.", null)
+                result.error("scroll_activity_timeout", "Откройте Свиток для системной операции.", null)
             }
         }, 5000)
     }
@@ -74,6 +75,7 @@ class MainActivity : FlutterFragmentActivity() {
                         checkNotNull(call.argument<String>("path")),
                         call.argument<Boolean>("share") == true, result) }
                     "takeSharedFile" -> result.success(scrollFiles?.takeSharedFile())
+                    "foreground" -> withVisibleActivity(result) { result.success(true) }
                     "background" -> result.success(moveTaskToBack(true))
                     else -> result.notImplemented()
                 }

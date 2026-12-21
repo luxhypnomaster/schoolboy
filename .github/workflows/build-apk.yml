@@ -2,7 +2,7 @@ name: Build Scroll APK
 
 on:
   push:
-    branches: [fix/scroll-0.1.12, main]
+    branches: [prep/scroll-ui-feedback, main]
     paths:
       - '**'
   workflow_dispatch:
@@ -18,11 +18,11 @@ on:
       version_name:
         description: Scroll version name
         type: string
-        default: '0.1.12'
+        default: '0.1.13'
       version_code:
         description: Scroll Android version code
         type: number
-        default: '14'
+        default: '15'
       publish_run:
         description: Reuse the verified APK from an existing workflow run
         type: string
@@ -81,8 +81,8 @@ jobs:
         env:
           SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
           SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
-          VERSION_NAME: ${{ inputs.version_name || '0.1.12' }}
-          VERSION_CODE: ${{ inputs.version_code || 14 }}
+          VERSION_NAME: ${{ inputs.version_name || '0.1.13' }}
+          VERSION_CODE: ${{ inputs.version_code || 15 }}
         run: |
           umask 077
           export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
@@ -110,7 +110,7 @@ jobs:
   publish:
     if: >-
       always() && !inputs.baseline && !inputs.update_only && github.ref == 'refs/heads/main'
-      && (inputs.publish || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-scroll-0.1.12]')))
+      && (inputs.publish || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-scroll-0.1.13]')))
       && (inputs.publish_run != '' || (needs.build.result == 'success' &&
            ((inputs.r2 && needs.linux-kit.result == 'success') || (!inputs.r2 && needs.compatibility.result == 'success'))))
     needs: [build, compatibility, linux-kit]
@@ -160,8 +160,8 @@ jobs:
         env:
           R2: ${{ inputs.r2 }}
           GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ inputs.version_name || '0.1.12' }}
-          VERSION_CODE: ${{ inputs.version_code || 14 }}
+          VERSION_NAME: ${{ inputs.version_name || '0.1.13' }}
+          VERSION_CODE: ${{ inputs.version_code || 15 }}
         run: |
           tag="scroll-v$VERSION_NAME"
           source_commit=$(cat release/source-commit.txt)
@@ -214,6 +214,7 @@ jobs:
       - name: Test SSH, PTY and persistent endpoints with the exact server
         run: |
           flutter pub get --enforce-lockfile
+          flutter test test/scroll_feedback_test.dart test/scroll_terminal_test.dart test/scroll_text_test.dart test/shell_ready_test.dart
           python3 -m venv "$RUNNER_TEMP/fixture"
           "$RUNNER_TEMP/fixture/bin/pip" install paramiko==5.1.0
           curl -fsSL --retry 2 -o "$RUNNER_TEMP/iroh-ssh.linux" \
@@ -249,8 +250,8 @@ jobs:
           SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
           SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
           SCROLL_TARGET_PLATFORM: android-x64
-          VERSION_NAME: ${{ inputs.version_name || '0.1.12' }}
-          VERSION_CODE: ${{ inputs.version_code || 14 }}
+          VERSION_NAME: ${{ inputs.version_name || '0.1.13' }}
+          VERSION_CODE: ${{ inputs.version_code || 15 }}
         run: |
           umask 077
           export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
@@ -302,7 +303,7 @@ jobs:
           bash -n linux/schoolboy/schoolboy linux/schoolboy/install.sh
       - name: Package the Xubuntu kit
         env:
-          VERSION_NAME: ${{ inputs.version_name || '0.1.12' }}
+          VERSION_NAME: ${{ inputs.version_name || '0.1.13' }}
         run: |
           [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           stage="$RUNNER_TEMP/schoolboy-linux"

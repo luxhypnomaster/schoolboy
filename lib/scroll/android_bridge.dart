@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
+import 'edge_handle.dart';
+
 class ScrollAndroid {
   static const _channel = MethodChannel('schoolboy/scroll');
 
@@ -26,10 +28,10 @@ class ScrollAndroid {
     if (!sw.isFinite || !sh.isFinite || sw < 24 || sh < 72) {
       throw PlatformException(code: 'invalid_display_size', message: '$sw x $sh');
     }
-    final w = edgeAnchor ? 24 : (sw * width).round().clamp(1, sw.floor());
-    final int h = edgeAnchor ? 72 : serviceMenu ? sh.floor() : (sh * height).round().clamp(math.min(104, sh.floor()), sh.floor()).toInt();
-    final maxY = sh - h;
-    final y = edgeAnchor ? (sh * edgeY.clamp(.35, .98) - h / 2).clamp(0.0, maxY).round() : 0;
+    final w = edgeAnchor ? scrollHandleWidth : (sw * width).round().clamp(1, sw.floor());
+    final int h = edgeAnchor ? scrollHandleHeight : serviceMenu ? sh.floor() : (sh * height).round().clamp(math.min(104, sh.floor()), sh.floor()).toInt();
+    // The pinned overlay plugin clamps y=0 to the status bar's lower edge.
+    final y = edgeAnchor ? scrollHandleTop(sh, edgeY) : 0;
     if (await FlutterOverlayWindow.isActive()) {
       final updated = await FlutterOverlayWindow.updateOverlay(
         x: 0, y: y, width: w, height: h, enableDrag: false,
@@ -41,6 +43,18 @@ class ScrollAndroid {
         startPosition: OverlayPosition(0, y.toDouble()),
         overlayTitle: 'Свиток', enableDrag: false,
       );
+    }
+  }
+
+  static Future<void> foreground() async {
+    if (await _channel.invokeMethod<bool>('foreground') != true) {
+      throw PlatformException(code: 'activity_unavailable');
+    }
+  }
+
+  static Future<void> visible(bool visible) async {
+    if (await FlutterOverlayWindow.setOverlayVisible(visible: visible) != true) {
+      throw PlatformException(code: 'overlay_visibility_failed');
     }
   }
 

@@ -7,12 +7,14 @@ import 'dart:ui' as ui;
 import 'package:dartssh2/dartssh2.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:flutter_pty/flutter_pty.dart';
 import 'package:iroh_ssh_app/models/connection_type.dart';
 import 'package:iroh_ssh_app/models/ssh_session_info.dart';
 import 'package:iroh_ssh_app/services/key_storage.dart';
+import 'package:iroh_ssh_app/scroll/ansi_palette.dart';
 import 'package:iroh_ssh_app/services/identity_selection.dart';
 import 'package:iroh_ssh_app/services/known_hosts.dart';
 import 'package:iroh_ssh_app/widgets/host_key_dialog.dart';
@@ -37,6 +39,7 @@ class TerminalTab extends StatefulWidget {
   final bool connectOnInit;
   final Widget Function(BuildContext, Terminal, Widget)? scrollBuilder;
   final VoidCallback? onShellReady;
+  final VoidCallback? onScrollOutput;
   final ValueChanged<String>? onConnectionError;
   final ValueChanged<String>? onConnectionClosed;
 
@@ -50,6 +53,7 @@ class TerminalTab extends StatefulWidget {
     this.connectOnInit = true,
     this.scrollBuilder,
     this.onShellReady,
+    this.onScrollOutput,
     this.onConnectionError,
     this.onConnectionClosed,
     this.onScalingChanged,
@@ -96,15 +100,92 @@ class TerminalTabState extends State<TerminalTab>
   Completer<String>? _historyWaiting;
   BytesBuilder? _historyBytes;
 
-  Future<String> captureHistory() async {
-    if (!_isAndroid || !_shellReady || _historyWaiting != null) {
+  final _scrollPalette = ScrollAnsiPalette();
+  DateTime? lastOutputAt;
+  Timer? _healthTimer;
+  int _healthSequence = 0;
+  int _lastHealthAck = 0;
+
+  void _reportUnhealthy() {
+    if (!mounted || !_shellReady) return;
+    _shellReady = false;
+    setState(() => _connected = false);
+    widget.onConnectionClosed?.call('Соединение прервано.');
+  }
+
+  void _checkHealth() {
+    if (!mounted || !ownsShell) return;
+    if (_healthSequence - _lastHealthAck >= 2) {
+      _reportUnhealthy();
+      return;
+    }
+    FlutterForegroundTask.sendDataToTask(jsonEncode({
+      'type': 'scroll_health', 'sessionId': widget.session.sessionId,
+      'uiOwner': _uiOwner, 'sequence': ++_healthSequence,
+    }));
+  }
+  bool get historyBusy => _historyWaiting != null;
+  bool get ownsShell => _ownership.isCompleted && _shellReady && _connected;
+  Completer<bool>? _draftAck;
+  String? _draftRequest;
+  int _draftPart = 0;
+  List<int>? _draftMuxBytes;
+  Completer<void>? _draftMuxAccepted;
+
+  /// Prepare the exact xterm paste + Enter bytes, then stage in bounded IPC
+  /// chunks. The service writes them once, only after the complete draft.
+  Future<void> submitScrollDraft(String text) async {
+    if (!ownsShell || _draftRequest != null || _terminal.onOutput == null) {
+      throw StateError('SSH-сервис не подтвердил готовность.');
+    }
+    final payload = StringBuffer();
+    final output = _terminal.onOutput;
+    _terminal.onOutput = payload.write;
+    try {
+      _terminal.paste(text);
+      if (!_terminal.keyInput(TerminalKey.enter)) throw StateError('Enter недоступен.');
+    } finally {
+      _terminal.onOutput = output;
+    }
+    final bytes = utf8.encode(payload.toString());
+    final request = _draftRequest = '$_uiOwner-${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      // Pass through the existing ZMODEM mux gate. It suppresses terminal
+      // writes during a file transfer, so a draft cannot corrupt that stream.
+      _draftMuxBytes = bytes;
+      final muxAccepted = _draftMuxAccepted = Completer<void>();
+      _zmodemMux?.terminalWrite(payload.toString());
+      await muxAccepted.future.timeout(const Duration(seconds: 2), onTimeout: () {
+        throw StateError('Терминал занят передачей файла или не готов.');
+      });
+      for (var start = 0, part = 0; start < bytes.length; start += 32768, part++) {
+        final end = (start + 32768).clamp(0, bytes.length);
+        _draftPart = part;
+        final ack = _draftAck = Completer<bool>();
+        _sendOwned(InputCommand(sessionId: widget.session.sessionId,
+          dataBase64: base64Encode(bytes.sublist(start, end)),
+          request: request, part: part, last: end == bytes.length));
+        if (!await ack.future.timeout(const Duration(seconds: 5))) {
+          throw StateError('SSH-сервис отклонил поручение.');
+        }
+      }
+    } finally {
+      _draftAck = null;
+      _draftRequest = null;
+      _draftMuxBytes = null;
+      _draftMuxAccepted = null;
+    }
+  }
+
+  Future<String> captureHistory({bool recent = false}) async {
+    if (!_isAndroid || !ownsShell || _historyWaiting != null) {
       throw StateError('История tmux недоступна.');
     }
     final result = Completer<String>();
     _historyWaiting = result;
     _historyBytes = BytesBuilder(copy: false);
     _sendOwned(HistoryCommand(
-      widget.session.sessionId, ++_historyRequest,
+      widget.session.sessionId, ++_historyRequest, recent: recent,
     ));
     try {
       return await result.future.timeout(const Duration(seconds: 20));
@@ -216,6 +297,12 @@ class TerminalTabState extends State<TerminalTab>
     _ipcStdoutController = StreamController<Uint8List>();
     _ipcStdinController = StreamController<List<int>>();
     _ipcStdinController!.stream.listen((data) {
+      final draft = _draftMuxBytes;
+      if (draft != null && listEquals(draft, data) && _draftMuxAccepted?.isCompleted == false) {
+        _draftMuxBytes = null;
+        _draftMuxAccepted!.complete();
+        return;
+      }
       _sendOwned(InputCommand(
         sessionId: widget.session.sessionId,
         dataBase64: base64Encode(data),
@@ -226,7 +313,9 @@ class TerminalTabState extends State<TerminalTab>
       stdin: _ipcStdinController!.sink,
       stdout: _ipcStdoutController!.stream,
     );
-    _zmodemMux!.onTerminalInput = _terminal.write;
+    _zmodemMux!.onTerminalInput = widget.scrollBuilder == null
+        ? _terminal.write
+        : (text) => _terminal.write(_scrollPalette.push(text));
     _zmodemMux!.onFileOffer = _handleZModemFileOffer;
 
     _terminal.onOutput = _handleIpcTerminalInput;
@@ -238,6 +327,9 @@ class TerminalTabState extends State<TerminalTab>
       ));
     };
 
+    if (widget.scrollBuilder != null) {
+      _healthTimer = Timer.periodic(const Duration(seconds: 10), (_) => _checkHealth());
+    }
     // Request replay + live output
     _sendOwned(AttachCommand(sessionId: widget.session.sessionId));
     Future<void>.delayed(const Duration(seconds: 2), () {
@@ -257,22 +349,43 @@ class TerminalTabState extends State<TerminalTab>
     if (data is! String) return;
     try {
       final envelope = jsonDecode(data) as Map<String, dynamic>;
+      if (envelope['type'] == 'scroll_health_ack') {
+        if (envelope['sessionId'] == widget.session.sessionId &&
+            envelope['uiOwner'] == _uiOwner && envelope['sequence'] == _healthSequence) {
+          _lastHealthAck = _healthSequence;
+          if (envelope['ready'] != true) _reportUnhealthy();
+        }
+        return;
+      }
+      if (envelope['type'] == 'draft_ack') {
+        if (envelope['sessionId'] == widget.session.sessionId &&
+            envelope['uiOwner'] == _uiOwner && envelope['request'] == _draftRequest &&
+            envelope['part'] == _draftPart && _draftAck?.isCompleted == false) {
+          _draftAck!.complete(envelope['accepted'] == true);
+        }
+        return;
+      }
       if (envelope['type'] == 'ui_owner_ack') {
         if (envelope['sessionId'] == widget.session.sessionId &&
             envelope['uiOwner'] == _uiOwner && mounted) {
-          if (!_ownership.isCompleted) _ownership.complete();
+          final first = !_ownership.isCompleted;
+          if (first) _ownership.complete();
           setState(() => _connected = true);
+          if (first && _shellReady && widget.scrollBuilder != null) widget.onShellReady?.call();
         }
         return;
       }
       final event = ServiceEvent.decode(data);
       switch (event) {
         case OutputEvent() when event.sessionId == widget.session.sessionId:
+          lastOutputAt = DateTime.now();
+          widget.onScrollOutput?.call();
           final bytes = base64Decode(event.dataBase64);
           _ipcStdoutController?.add(Uint8List.fromList(bytes));
         case ReplayEvent() when event.sessionId == widget.session.sessionId:
           if (!_replayReceived) {
             _replayReceived = true;
+            lastOutputAt = DateTime.now();
             final bytes = base64Decode(event.dataBase64);
             _ipcStdoutController?.add(Uint8List.fromList(bytes));
           }
@@ -301,7 +414,7 @@ class TerminalTabState extends State<TerminalTab>
           widget.onConnectionClosed?.call(event.reason);
         // SessionsScreen owns Android disconnect events.
         case StatusEvent() when event.sessionId == widget.session.sessionId:
-          _terminal.write('${event.message}\r\n');
+          _terminal.write('\x1b[33m${event.message}\x1b[0m\r\n');
         case ErrorEvent() when event.sessionId == widget.session.sessionId:
           _shellReady = false;
           _connected = false;
@@ -314,7 +427,7 @@ class TerminalTabState extends State<TerminalTab>
             when event.sessionId == widget.session.sessionId:
           _shellReady = true;
           if (mounted) setState(() => _connected = true);
-          widget.onShellReady?.call();
+          if (_ownership.isCompleted || widget.scrollBuilder == null) widget.onShellReady?.call();
         default:
           break;
       }
@@ -725,7 +838,9 @@ class TerminalTabState extends State<TerminalTab>
   @override
   void dispose() {
     _zmodemMux = null;
+    _healthTimer?.cancel();
     if (_isAndroid) {
+      if (_draftAck?.isCompleted == false) _draftAck!.complete(false);
       _ipcStdoutController?.close();
       _ipcStdoutController = null;
       _ipcStdinController?.close();

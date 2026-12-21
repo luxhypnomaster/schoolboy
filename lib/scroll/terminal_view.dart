@@ -5,6 +5,7 @@ import 'package:xterm/xterm.dart';
 
 const scrollGreen = Color(0xff39ff14);
 const scrollPink = Color(0xffff00dd);
+const scrollYellow = Color(0xffffd66b);
 
 class ScrollTerminal extends StatefulWidget {
   const ScrollTerminal({
@@ -44,6 +45,8 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   Offset? _dragPosition;
   Timer? _autoScroll;
   bool _frameQueued = false;
+  bool _follow = true;
+  bool get followingLive => _follow && !selecting;
   final _fingers = <int, Offset>{};
   double? _initialDistance;
   double _initialFont = 13;
@@ -122,6 +125,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
           'Выбранный текст вытеснен или буфер терминала сменился.',
         );
       }
+      if (followingLive) toLive();
       _repaintMarkers();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -147,18 +151,21 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   }
 
   void toLive() {
-    if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    _follow = true;
+    if (_scroll.hasClients && _scroll.position.hasContentDimensions &&
+        _scroll.position.pixels != _scroll.position.maxScrollExtent) {
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    }
   }
 
   void _scrollBy(double delta) {
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
-    _scroll.jumpTo(
-      (position.pixels + delta).clamp(
-        position.minScrollExtent,
-        position.maxScrollExtent,
-      ),
+    final next = (position.pixels + delta).clamp(
+      position.minScrollExtent, position.maxScrollExtent,
     );
+    _follow = (position.maxScrollExtent - next).abs() < 2;
+    _scroll.jumpTo(next);
   }
 
   CellOffset? _position(Offset global) {
@@ -220,6 +227,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     final start = _start == null;
     final position = _position(details.globalPosition);
     if (position == null) return;
+    _follow = false;
     _buffer = _terminal.buffer;
     _setMarker(position, start: start);
   }
@@ -328,20 +336,21 @@ class ScrollTerminalState extends State<ScrollTerminal> {
       background: Colors.transparent,
       black: base.black,
       red: base.red,
-      green: base.green,
-      yellow: base.yellow,
+      green: widget.color,
+      yellow: scrollYellow,
       blue: base.blue,
       magenta: base.magenta,
       cyan: base.cyan,
-      white: base.white,
-      brightBlack: base.brightBlack,
+      white: widget.color,
+      // Preserve source ANSI roles; muted terminal activity is amber.
+      brightBlack: scrollYellow,
       brightRed: base.brightRed,
-      brightGreen: base.brightGreen,
-      brightYellow: base.brightYellow,
+      brightGreen: widget.color,
+      brightYellow: scrollYellow,
       brightBlue: base.brightBlue,
       brightMagenta: base.brightMagenta,
       brightCyan: base.brightCyan,
-      brightWhite: base.brightWhite,
+      brightWhite: widget.color,
       searchHitBackground: base.searchHitBackground,
       searchHitBackgroundCurrent: base.searchHitBackgroundCurrent,
       searchHitForeground: base.searchHitForeground,

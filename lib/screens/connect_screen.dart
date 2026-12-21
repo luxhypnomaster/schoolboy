@@ -27,6 +27,7 @@ Future<void> ensureScrollServiceStarted({required bool activityAttached}) async 
 
     final running = await FlutterForegroundTask.isRunningService;
     if (!running) {
+      if (!activityAttached) throw StateError('Запустите SSH-сервис через Android Activity.');
       FlutterForegroundTask.init(
         androidNotificationOptions: AndroidNotificationOptions(
           channelId: 'iroh_ssh_foreground',
@@ -68,6 +69,8 @@ Future<void> ensureScrollServiceStarted({required bool activityAttached}) async 
 
 class ConnectScreen extends StatefulWidget {
   final bool returnResult;
+  final Future<String?> Function()? scanQr;
+  final Future<void> Function()? ensureService;
   final SavedConnection? autoProfile;
   final String? scrollTmux;
   final ValueChanged<String>? onTmuxChanged;
@@ -78,6 +81,8 @@ class ConnectScreen extends StatefulWidget {
   const ConnectScreen({
     super.key,
     this.returnResult = false,
+    this.scanQr,
+    this.ensureService,
     this.autoProfile,
     this.scrollTmux,
     this.onTmuxChanged,
@@ -237,9 +242,17 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _scanTarget() async {
-    final result = await Navigator.of(
-      context,
-    ).push<String>(MaterialPageRoute(builder: (_) => const QrScannerScreen()));
+    String? result;
+    try {
+      result = widget.scanQr != null
+          ? await widget.scanQr!()
+          : await Navigator.of(context).push<String>(
+              MaterialPageRoute(builder: (_) => const QrScannerScreen()),
+            );
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Не удалось открыть камеру: $e');
+      return;
+    }
     if (result == null || !mounted) return;
     if (_pairing || _connecting) return;
     if (widget.scrollTmux != null) {
@@ -442,7 +455,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
           : savedTarget;
 
       if (Platform.isAndroid) {
-        await ensureScrollServiceStarted(activityAttached: !scroll);
+        if (widget.ensureService case final ensure?) {
+          await ensure();
+        } else {
+          await ensureScrollServiceStarted(activityAttached: !scroll);
+        }
 
         // Send connect command via IPC and wait for connected event
         final completer = Completer<SshSessionInfo>();

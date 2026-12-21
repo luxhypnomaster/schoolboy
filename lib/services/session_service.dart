@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -20,6 +21,7 @@ class SshSessionService extends TaskHandler {
   final Map<String, BackgroundSession> _sessions = {};
   int _sessionCounter = 0;
   final _uiOwners = <String, String>{};
+  final _drafts = <String, _PendingDraft>{};
   final _pendingStarts = <String>{};
 
   /// Per-transfer progress notifications, driven from this (service) isolate.
@@ -50,17 +52,39 @@ class SshSessionService extends TaskHandler {
     if (data is! String) return;
     try {
       final envelope = jsonDecode(data) as Map<String, dynamic>;
+      if (envelope['type'] == 'scroll_health') {
+        final id = envelope['sessionId'] as String?;
+        final owner = envelope['uiOwner'] as String?;
+        _sendToUi(jsonEncode({
+          'type': 'scroll_health_ack', 'sessionId': id, 'uiOwner': owner,
+          'sequence': envelope['sequence'],
+          'ready': id != null && owner != null && _uiOwners[id] == owner &&
+              _sessions[id]?.state == SessionState.connected,
+        }));
+        return;
+      }
       final command = ServiceCommand.decode(data);
       final id = envelope['sessionId'] as String?;
       final owner = envelope['uiOwner'] as String?;
       if (id != null) {
         if (command is AttachCommand && owner != null) {
           if (!_sessions.containsKey(id)) return;
+          if (_uiOwners[id] != owner) _drafts.remove(id);
           _uiOwners[id] = owner;
         } else if (command is InputCommand || command is ResizeCommand ||
             command is DetachCommand || command is HistoryCommand) {
-          if (_uiOwners[id] != owner) return;
-          if (command is DetachCommand) _uiOwners.remove(id);
+          if (_uiOwners[id] != owner) {
+            if (command is InputCommand && command.request != null) {
+              _draftAck(command, owner, false);
+            } else if (command is HistoryCommand) {
+              _sendToUi(HistoryChunkEvent(id, command.request, done: true, error: true).encode());
+            }
+            return;
+          }
+          if (command is DetachCommand) {
+            _uiOwners.remove(id);
+            _drafts.remove(id);
+          }
         }
       }
       _handleCommand(command);
@@ -85,7 +109,12 @@ class SshSessionService extends TaskHandler {
       case ResizeCommand():
         _handleResize(command);
       case HistoryCommand():
-        _sessions[command.sessionId]?.sendHistory(command.request);
+        final session = _sessions[command.sessionId];
+        if (session == null) {
+          _sendToUi(HistoryChunkEvent(command.sessionId, command.request, done: true, error: true).encode());
+        } else {
+          session.sendHistory(command.request, recent: command.recent);
+        }
       case AttachCommand():
         _handleAttach(command);
       case DetachCommand():
@@ -268,9 +297,39 @@ class SshSessionService extends TaskHandler {
 
   void _handleInput(InputCommand command) {
     final session = _sessions[command.sessionId];
-    if (session == null) return;
-    final bytes = base64Decode(command.dataBase64);
-    session.handleInput(bytes);
+    if (command.request == null) {
+      session?.handleInput(base64Decode(command.dataBase64));
+      return;
+    }
+    final id = command.sessionId;
+    final owner = _uiOwners[id];
+    var accepted = false;
+    try {
+      if (session == null || owner == null || session.state != SessionState.connected) return;
+      if (command.part == 0) _drafts[id] = _PendingDraft(command.request!);
+      final pending = _drafts[id];
+      if (pending == null || pending.request != command.request || pending.nextPart != command.part) return;
+      final chunk = base64Decode(command.dataBase64);
+      if (chunk.length > 32768 || pending.bytes.length + chunk.length > 8 * 1024 * 1024 + 64) return;
+      pending.bytes.add(chunk);
+      pending.nextPart++;
+      if (command.last) {
+        _drafts.remove(id);
+        accepted = session.handleInput(pending.bytes.takeBytes());
+      } else {
+        accepted = true;
+      }
+    } finally {
+      if (!accepted) _drafts.remove(id);
+      _draftAck(command, owner, accepted);
+    }
+  }
+
+  void _draftAck(InputCommand command, String? owner, bool accepted) {
+    _sendToUi(jsonEncode({
+      'type': 'draft_ack', 'sessionId': command.sessionId, 'uiOwner': owner,
+      'request': command.request, 'part': command.part, 'accepted': accepted,
+    }));
   }
 
   void _handleResize(ResizeCommand command) {
@@ -340,6 +399,8 @@ class SshSessionService extends TaskHandler {
 
   void _removeSession(String sessionId) {
     _pendingStarts.remove(sessionId);
+    _uiOwners.remove(sessionId);
+    _drafts.remove(sessionId);
     final removed = _sessions.remove(sessionId);
     _updateNotification();
     if (_sessions.isEmpty && removed?.keysOnly != true) {
@@ -380,6 +441,8 @@ class SshSessionService extends TaskHandler {
       await session.disconnect();
     }
     _sessions.clear();
+    _drafts.clear();
+    _uiOwners.clear();
     FlutterForegroundTask.stopService();
   }
 
@@ -389,6 +452,8 @@ class SshSessionService extends TaskHandler {
       await session.disconnect();
     }
     _sessions.clear();
+    _drafts.clear();
+    _uiOwners.clear();
     try {
       await disconnectAll();
     } catch (_) {}
@@ -398,4 +463,11 @@ class SshSessionService extends TaskHandler {
   void onRepeatEvent(DateTime timestamp) {
     // Not used — eventAction is set to nothing()
   }
+}
+
+class _PendingDraft {
+  _PendingDraft(this.request);
+  final String request;
+  final bytes = BytesBuilder(copy: false);
+  int nextPart = 0;
 }

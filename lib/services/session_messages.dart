@@ -23,7 +23,7 @@ sealed class ServiceCommand {
       'disconnect' => DisconnectCommand.fromJson(json),
       'input' => InputCommand.fromJson(json),
       'resize' => ResizeCommand.fromJson(json),
-      'history' => HistoryCommand(json['sessionId'] as String, json['request'] as int),
+      'history' => HistoryCommand(json['sessionId'] as String, json['request'] as int, recent: json['recent'] == true),
       'attach' => AttachCommand.fromJson(json),
       'detach' => DetachCommand.fromJson(json),
       'list_sessions' => ListSessionsCommand(),
@@ -151,18 +151,28 @@ class InputCommand extends ServiceCommand {
   final String sessionId;
   final String dataBase64;
 
-  InputCommand({required this.sessionId, required this.dataBase64});
+  // A non-null request marks a staged Scroll draft. Ordinary terminal
+  // keystrokes and ZMODEM retain their existing path.
+  final String? request;
+  final int part;
+  final bool last;
+
+  InputCommand({required this.sessionId, required this.dataBase64, this.request, this.part = 0, this.last = true});
 
   @override
   Map<String, dynamic> toJson() => {
         'type': 'input',
         'sessionId': sessionId,
         'data': dataBase64,
+        if (request != null) ...{'request': request, 'part': part, 'last': last},
       };
 
   factory InputCommand.fromJson(Map<String, dynamic> json) => InputCommand(
         sessionId: json['sessionId'] as String,
         dataBase64: json['data'] as String,
+        request: json['request'] as String?,
+        part: json['part'] as int? ?? 0,
+        last: json['last'] != false,
       );
 }
 
@@ -193,7 +203,9 @@ class ResizeCommand extends ServiceCommand {
 }
 
 class HistoryCommand extends ServiceCommand {
-  HistoryCommand(this.sessionId, this.request);
+  HistoryCommand(this.sessionId, this.request, {this.recent = false});
+
+  final bool recent;
 
   final String sessionId;
   final int request;
@@ -201,6 +213,7 @@ class HistoryCommand extends ServiceCommand {
   @override
   Map<String, dynamic> toJson() => {
     'type': 'history', 'sessionId': sessionId, 'request': request,
+    if (recent) 'recent': true,
   };
 }
 

@@ -758,7 +758,7 @@ class BackgroundSession {
   }
 
   void _sendStatus(String message) {
-    final bytes = utf8.encode('$message\r\n');
+    final bytes = utf8.encode(keysOnly ? '\x1b[33m$message\x1b[0m\r\n' : '$message\r\n');
     replayBuffer.write(bytes);
     _forwardOutput(bytes);
   }
@@ -805,19 +805,24 @@ class BackgroundSession {
     }
   }
 
-  void handleInput(Uint8List data) {
+  bool handleInput(Uint8List data) {
     if (connectionType == ConnectionType.local) {
-      _pty?.write(data);
+      final pty = _pty;
+      if (pty == null) return false;
+      pty.write(data);
     } else {
-      _session?.write(data);
+      final session = _session;
+      if (session == null) return false;
+      session.write(data);
     }
+    return true;
   }
 
   bool _capturingHistory = false;
 
   /// A separate read-only SSH channel captures logical lines from the active
   /// tmux pane without entering copy-mode or writing to either terminal.
-  Future<void> sendHistory(int request) async {
+  Future<void> sendHistory(int request, {bool recent = false}) async {
     void send({String data = '', bool done = false, bool error = false}) {
       if (uiAttached) {
         onSendToUi?.call(HistoryChunkEvent(
@@ -837,7 +842,7 @@ class BackgroundSession {
     SSHSession? capture;
     try {
       capture = await client.execute(
-        "tmux capture-pane -p -J -S -10000 -t '=$target:'",
+        "tmux capture-pane -p -e -J -S -${recent ? 200 : 10000} -t '=$target:'",
       ).timeout(const Duration(seconds: 5));
       var total = 0;
       await for (final data in capture.stdout.timeout(const Duration(seconds: 8))) {
