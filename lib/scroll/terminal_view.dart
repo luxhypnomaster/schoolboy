@@ -381,7 +381,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
                 key: _view,
                 controller: _highlight,
                 scrollController: _scroll,
-                padding: EdgeInsets.zero,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 backgroundOpacity: 0,
                 autoResize: widget.resize,
                 readOnly: true,
