@@ -27,7 +27,7 @@ class ScrollAndroid {
       throw PlatformException(code: 'invalid_display_size', message: '$sw x $sh');
     }
     final w = edgeAnchor ? 24 : (sw * width).round().clamp(1, sw.floor());
-    final h = edgeAnchor ? 72 : serviceMenu ? sh.floor() : (sh * height).round().clamp(math.min(104, sh.floor()), sh.floor());
+    final int h = edgeAnchor ? 72 : serviceMenu ? sh.floor() : (sh * height).round().clamp(math.min(104, sh.floor()), sh.floor()).toInt();
     final maxY = sh - h;
     final y = edgeAnchor ? (sh * edgeY.clamp(.75, .98) - h / 2).clamp(math.min(sh * .75, maxY), maxY).round() : 0;
     if (await FlutterOverlayWindow.isActive()) {
