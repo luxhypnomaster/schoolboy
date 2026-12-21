@@ -34,7 +34,7 @@ class ScrollPreferences {
       ..floating = value['floating'] != false
       ..pink = value['pink'] == true
       ..height = (value['height'] as num? ?? .5).toDouble().clamp(.24, .88)
-      ..opacity = (value['opacity'] as num? ?? .92).toDouble().clamp(0.0, 1.0)
+      ..opacity = (value['opacity'] as num? ?? .92).toDouble().clamp(.08, 1.0)
       ..fontSize = (value['fontSize'] as num? ?? 10).toDouble().clamp(8, 28)
       ..edgeY = (value['edgeYLower'] as num? ?? .875).toDouble().clamp(.75, .98)
       ..clipBytes = (value['clipBytes'] as int? ?? 192 * 1024).clamp(
