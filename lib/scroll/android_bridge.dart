@@ -1,3 +1,4 @@
+import 'package:iroh_ssh_app/services/scroll_diag.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:math' as math;
@@ -22,6 +23,7 @@ class ScrollAndroid {
     required bool edgeAnchor,
     bool serviceMenu = false,
   }) async {
+    ScrollDiag.event('WINDOW_REQUEST');
     final display = ui.PlatformDispatcher.instance.views.first.display;
     final sw = display.size.width / display.devicePixelRatio;
     final sh = display.size.height / display.devicePixelRatio;
@@ -32,6 +34,8 @@ class ScrollAndroid {
     final int h = edgeAnchor ? scrollHandleHeight : serviceMenu ? sh.floor() : (sh * height).round().clamp(math.min(104, sh.floor()), sh.floor()).toInt();
     // The pinned overlay plugin clamps y=0 to the status bar's lower edge.
     final y = edgeAnchor ? scrollHandleTop(sh, edgeY) : 0;
+    ScrollDiag.event('WINDOW_WIDTH', w);
+    ScrollDiag.event('WINDOW_HEIGHT', h);
     if (await FlutterOverlayWindow.isActive()) {
       final updated = await FlutterOverlayWindow.updateOverlay(
         x: 0, y: y, width: w, height: h, enableDrag: false,
@@ -53,6 +57,7 @@ class ScrollAndroid {
   }
 
   static Future<void> visible(bool visible) async {
+    ScrollDiag.event(visible ? 'WINDOW_SHOW' : 'WINDOW_HIDE');
     if (await FlutterOverlayWindow.setOverlayVisible(visible: visible) != true) {
       throw PlatformException(code: 'overlay_visibility_failed');
     }
@@ -63,6 +68,7 @@ class ScrollAndroid {
   }
 
   static Future<void> hide() async {
+    ScrollDiag.event('WINDOW_CLOSE');
     if (await FlutterOverlayWindow.isActive() && await FlutterOverlayWindow.closeOverlay() != true) {
       throw PlatformException(code: 'overlay_close_failed');
     }
