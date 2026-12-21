@@ -1,4 +1,4 @@
-name: Scroll R7 connection candidate
+name: Scroll 0.1.12 curtain candidate
 on:
   push:
     branches: [feat/scroll-r7-connect]
@@ -14,7 +14,8 @@ jobs:
         with:
           flutter-version: '3.47.5'
       - run: flutter pub get --enforce-lockfile
-      - run: flutter test test/schoolboy_pairing_test.dart test/session_disconnect_test.dart test/connection_target_test.dart
+      - run: flutter test
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings lib/scroll/android_bridge.dart lib/scroll/home.dart
   build:
     needs: verify
     runs-on: ubuntu-24.04
@@ -47,7 +48,7 @@ jobs:
           test -n "$SCROLL_KEYSTORE" && test -n "$SCROLL_KEYSTORE_PASSWORD"
           printf '%s' "$SCROLL_KEYSTORE" | base64 --decode > "$SCROLL_KEYSTORE_PATH"
           unset SCROLL_KEYSTORE
-          scripts/build-scroll.sh 0.1.12 13
+          scripts/build-scroll.sh 0.1.12 14
       - uses: actions/upload-artifact@v4
         with:
           name: scroll-012-arm64
