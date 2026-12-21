@@ -29,7 +29,7 @@ class ScrollAndroid {
     final w = edgeAnchor ? 24 : (sw * width).round().clamp(1, sw.floor());
     final int h = edgeAnchor ? 72 : serviceMenu ? sh.floor() : (sh * height).round().clamp(math.min(104, sh.floor()), sh.floor()).toInt();
     final maxY = sh - h;
-    final y = edgeAnchor ? (sh * edgeY.clamp(.75, .98) - h / 2).clamp(math.min(sh * .75, maxY), maxY).round() : 0;
+    final y = edgeAnchor ? (sh * edgeY.clamp(.35, .98) - h / 2).clamp(0.0, maxY).round() : 0;
     if (await FlutterOverlayWindow.isActive()) {
       final updated = await FlutterOverlayWindow.updateOverlay(
         x: 0, y: y, width: w, height: h, enableDrag: false,
