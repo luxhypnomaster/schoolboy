@@ -22,11 +22,11 @@ class ScrollAndroid {
     final display = ui.PlatformDispatcher.instance.views.first.display;
     final sw = display.size.width / display.devicePixelRatio;
     final sh = display.size.height / display.devicePixelRatio;
-    if (!sw.isFinite || !sh.isFinite || sw < 24 || sh < 72) {
+    if (!sw.isFinite || !sh.isFinite || sw < 12 || sh < 18) {
       throw PlatformException(code: 'invalid_display_size', message: '$sw x $sh');
     }
-    final w = edgeAnchor ? 24 : (sw * width).round().clamp(1, sw.floor());
-    final h = edgeAnchor ? 72 : (sh * height).round().clamp(1, sh.floor());
+    final w = edgeAnchor ? 12 : (sw * width).round().clamp(1, sw.floor());
+    final h = edgeAnchor ? 18 : (sh * height).round().clamp(84, sh.floor());
     final maxY = sh - h;
     final y = edgeAnchor ? (sh * edgeY.clamp(.75, .98) - h / 2).clamp(math.min(sh * .75, maxY), maxY).round() : 0;
     if (await FlutterOverlayWindow.isActive()) {
