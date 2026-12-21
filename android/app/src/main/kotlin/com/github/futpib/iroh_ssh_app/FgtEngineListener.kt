@@ -20,6 +20,8 @@ class FgtEngineListener(context: Context) : FlutterForegroundTaskLifecycleListen
 
     override fun onEngineCreate(flutterEngine: FlutterEngine?) {
         val messenger = flutterEngine?.dartExecutor?.binaryMessenger ?: return
+        ScrollDiagnostics.record(appContext, "SERVICE_ENGINE_CREATE")
+        ScrollDiagnostics.register(messenger, appContext)
         MediaStoreSaver.register(messenger, appContext)
         TransferNotificationManager.register(messenger, appContext)
         OpenKeychainBridge.register(messenger, appContext)
@@ -30,9 +32,10 @@ class FgtEngineListener(context: Context) : FlutterForegroundTaskLifecycleListen
 
     override fun onTaskRepeatEvent() {}
 
-    override fun onTaskDestroy() {}
+    override fun onTaskDestroy() { ScrollDiagnostics.record(appContext, "SERVICE_TASK_DESTROY") }
 
     override fun onEngineWillDestroy() {
+        ScrollDiagnostics.record(appContext, "SERVICE_ENGINE_DESTROY")
         openKeychainMessenger?.let(OpenKeychainBridge::unregister)
         openKeychainMessenger = null
         TransferNotificationManager.unregister()
