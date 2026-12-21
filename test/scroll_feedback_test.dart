@@ -3,12 +3,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:iroh_ssh_app/scroll/edge_handle.dart';
 import 'package:iroh_ssh_app/scroll/ansi_palette.dart';
 import 'package:iroh_ssh_app/scroll/history.dart';
+import 'package:iroh_ssh_app/scroll/home.dart';
 import 'package:iroh_ssh_app/scroll/preferences.dart';
 import 'package:iroh_ssh_app/scroll/terminal_view.dart';
 import 'package:iroh_ssh_app/services/session_messages.dart';
 import 'package:xterm/xterm.dart';
 
 void main() {
+  test('floating entry point remains available', () {
+    expect(const ScrollHome(overlay: true).overlay, isTrue);
+  });
+
   test('0.1.13 migrates old tab position once; retains subsequent drags', () {
     expect(ScrollPreferences.edgeYFromJson({'edgeYLower': .8}), .65);
     expect(ScrollPreferences.edgeYFromJson({'edgeY': .85}), .65);

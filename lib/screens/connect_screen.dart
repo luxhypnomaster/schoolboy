@@ -242,7 +242,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _scanTarget() async {
-    String? result;
+    final String? result;
     try {
       result = widget.scanQr != null
           ? await widget.scanQr!()
