@@ -163,7 +163,13 @@ print_status() {
     printf 'Ollama — локальный API отвечает.\n'
   fi
   show_unit SSH "$ssh_unit"
-  show_unit Iroh "$iroh_unit"
+  if pgrep -u "$account" -x iroh-ssh >/dev/null; then
+    printf "Iroh — процесс работает (PID %s).\n" "$(pgrep -u "$account" -x iroh-ssh | paste -sd,)"
+    [[ -z "$iroh_unit" ]] || show_unit Iroh "$iroh_unit"
+  else
+    printf "Iroh — процесс не обнаружен.\n"
+    [[ -z "$iroh_unit" ]] || show_unit Iroh "$iroh_unit"
+  fi
   if [[ -n "$pi_unit" ]]; then show_unit 'Автозапуск Pi' "$pi_unit"; fi
   if [[ $(id -un) == "$account" ]]; then
     agent_status
