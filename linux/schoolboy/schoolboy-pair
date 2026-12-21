@@ -196,7 +196,7 @@ def main():
         return
     if sys.argv[1:]:
         raise RuntimeError("Использование: schoolboy-pair [--diagnose].")
-    command(["tmux", "has-session", "-t", "=" + TMUX])
+    # Pairing authorizes SSH independently of the agent lifecycle.
     endpoint, port = server_configuration()
     fingerprint = ssh_fingerprint(port)
     token = secrets.token_urlsafe(32)
