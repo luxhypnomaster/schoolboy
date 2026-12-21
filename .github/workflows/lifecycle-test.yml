@@ -53,6 +53,31 @@ jobs:
           ! tmux has-session -t '=schoolboy'
           schoolboy start
           tmux has-session -t '=schoolboy'
+          mkdir -p ~/mock-bin
+          cat > ~/mock-bin/ollama <<'OLLAMA'
+          #!/bin/bash
+          case "$1" in
+            ps) printf 'NAME ID SIZE PROCESSOR UNTIL\n'; cat "$HOME/models";;
+            stop) test "$2" = schoolboy96:latest || exit 2
+                  sed -i '/^schoolboy96:latest /d' "$HOME/models";;
+            *) exit 2;;
+          esac
+          OLLAMA
+          chmod +x ~/mock-bin/ollama
+          export PATH="$HOME/mock-bin:$PATH"
+          printf 'schoolboy96:latest id 8GB GPU now\nother:latest id 2GB GPU now\n' > ~/models
+          printf '0\n' | schoolboy
+          tmux has-session -t '=schoolboy'
+          printf '5\ny\n0\n' | schoolboy
+          ! tmux has-session -t '=schoolboy'
+          grep -q '^schoolboy96:latest ' ~/models
+          schoolboy start
+          printf '6\n0\n' | schoolboy
+          ! tmux has-session -t '=schoolboy'
+          ! grep -q '^schoolboy96:latest ' ~/models
+          grep -q '^other:latest ' ~/models
+          schoolboy start
+          tmux has-session -t '=schoolboy'
           schoolboy stop
           TEST
   integration:
@@ -116,16 +141,18 @@ jobs:
         run: |
           (cd release && sha256sum --strict -c SHA256SUMS)
           grep -Fx d908e64d5b4c5a8ca79ab6b87fe561895f229b4b release/upstream-commit.txt
-          install -m 755 linux/schoolboy/{schoolboy,upgrade-iroh.sh,upgrade-cumulative.sh} release/
+          install -m 755 linux/schoolboy/{schoolboy,upgrade-iroh.sh,upgrade-cumulative.sh,install-universal.sh,install.sh,upgrade-iroh-standalone.sh,schoolboy-pair} release/
           install -m 644 linux/schoolboy/{schoolboy.desktop,schoolboy.png} release/
-          bash -n release/upgrade-cumulative.sh
+          for script in schoolboy install-universal.sh install.sh upgrade-cumulative.sh upgrade-iroh-standalone.sh; do bash -n "release/$script"; done
+          cargo build --locked --manifest-path rust/Cargo.toml --features linux-pair --bin schoolboy-pair-wire --release
+          install -m 755 rust/target/release/schoolboy-pair-wire release/
           chmod +x release/iroh-ssh
           release/iroh-ssh version
-          (cd release && sha256sum schoolboy upgrade-iroh.sh upgrade-cumulative.sh schoolboy.desktop schoolboy.png >> SHA256SUMS)
-          tar -C release -czf schoolboy-linux-iroh-1.3.0-r3c.tar.gz .
-          sha256sum schoolboy-linux-iroh-1.3.0-r3c.tar.gz > LINUX-SHA256SUMS
+          (cd release && sha256sum schoolboy upgrade-iroh.sh upgrade-cumulative.sh schoolboy.desktop schoolboy.png install-universal.sh install.sh upgrade-iroh-standalone.sh schoolboy-pair schoolboy-pair-wire >> SHA256SUMS)
+          tar -C release -czf schoolboy-linux-iroh-1.3.0-r4.tar.gz .
+          sha256sum schoolboy-linux-iroh-1.3.0-r4.tar.gz > LINUX-SHA256SUMS
       - name: Publish cumulative candidate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create schoolboy-linux-iroh-1.3.0-r3c schoolboy-linux-iroh-1.3.0-r3c.tar.gz LINUX-SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Schoolboy Linux Iroh 1.3.0 r3c" --notes "Cumulative candidate. Mock Pi lifecycle CI; real Pi and Android acceptance required."
+          gh release create schoolboy-linux-iroh-1.3.0-r4 schoolboy-linux-iroh-1.3.0-r4.tar.gz LINUX-SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Schoolboy Linux Iroh 1.3.0 r4" --notes "Cumulative candidate. Mock Pi lifecycle CI; real Pi and Android acceptance required."
