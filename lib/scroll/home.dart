@@ -109,7 +109,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       return;
     }
     try {
-      await ConnectScreen.ensureServiceStarted(activityAttached: true);
+      await ensureScrollServiceStarted(activityAttached: true);
       if (!mounted) return;
       await _showFloating(request: true);
     } catch (error) {
