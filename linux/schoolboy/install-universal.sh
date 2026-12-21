@@ -15,8 +15,14 @@ home=$(getent passwd schoolboy | cut -d: -f6)
 [[ $home == /* ]]
 if [[ -f /usr/local/bin/schoolboy ]]; then
   mapfile -t pids < <(pgrep -u schoolboy -x iroh-ssh || true)
-  [[ ${#pids[@]} == 1 ]] || { echo "Cannot uniquely identify existing Iroh"; exit 1; }
-  if grep -q 'session-.*\.scope' "/proc/${pids[0]}/cgroup"; then
+  if [[ ${#pids[@]} == 0 ]]; then
+    bash install.sh
+    if ! bash upgrade-iroh-standalone.sh "$PWD" recover; then
+      echo "PARTIAL: menu updated; Iroh recovery failed"; exit 1
+    fi
+  elif [[ ${#pids[@]} != 1 ]]; then
+    echo "Cannot uniquely identify existing Iroh"; exit 1
+  elif grep -q 'session-.*\.scope' "/proc/${pids[0]}/cgroup"; then
     bash upgrade-iroh-standalone.sh "$PWD"
     bash install.sh
   else
