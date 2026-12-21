@@ -1,3 +1,4 @@
+import 'package:iroh_ssh_app/services/scroll_diag.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
@@ -293,6 +294,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _initialize() async {
+    ScrollDiag.event('HOME_INITIALIZE');
     try {
       final preferences = await ScrollPreferences.load();
       final profiles = await ConnectionStorage.instance.list();
@@ -664,6 +666,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _onReady(SshSessionInfo session) async {
+    ScrollDiag.event('HOME_READY_ENTER');
     if (!mounted || _session?.sessionId != session.sessionId) return;
     _retry?.cancel();
     if (session.pendingProfile case final profile?) {
@@ -685,6 +688,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _prefs.disconnected = false;
     });
     _save();
+    ScrollDiag.event('HOME_READY_STATE');
     _outputPoll ??= Timer.periodic(const Duration(seconds: 5), (_) => unawaited(_pollCurrentOutput()));
     _stable?.cancel();
     _stable = Timer(const Duration(seconds: 30), () => _retries = 0);
