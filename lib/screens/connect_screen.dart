@@ -270,7 +270,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     super.dispose();
   }
 
-  Future<void> _ensureServiceStarted() async {
+  static Future<void> ensureServiceStarted({required bool activityAttached}) async {
     if (!Platform.isAndroid) return;
 
     final running = await FlutterForegroundTask.isRunningService;
@@ -293,8 +293,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
         ),
       );
 
-      await FlutterForegroundTask.requestNotificationPermission();
-      await FlutterForegroundTask.startService(
+      if (activityAttached) await FlutterForegroundTask.requestNotificationPermission();
+      final result = await FlutterForegroundTask.startService(
         // dataSync covers the file transfers; specialUse keeps SSH sessions alive.
         serviceTypes: const [
           ForegroundServiceTypes.dataSync,
@@ -307,6 +307,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
         ],
         callback: startCallback,
       );
+      if (!await FlutterForegroundTask.isRunningService) {
+        throw StateError('SSH service failed to start: $result');
+      }
     }
   }
 
@@ -437,7 +440,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           : savedTarget;
 
       if (Platform.isAndroid) {
-        await _ensureServiceStarted();
+        await ensureServiceStarted(activityAttached: !scroll);
 
         // Send connect command via IPC and wait for connected event
         final completer = Completer<SshSessionInfo>();
