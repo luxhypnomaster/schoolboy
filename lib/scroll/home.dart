@@ -1216,7 +1216,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                   10,
                   17,
                   16,
-                  _floating ? _prefs.opacity : 1,
+                  _prefs.opacity,
                 ),
               ),
               child: SafeArea(
