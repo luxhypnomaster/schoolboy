@@ -1,3 +1,4 @@
+import 'package:iroh_ssh_app/services/scroll_diag.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -344,6 +345,7 @@ class SshSessionService extends TaskHandler {
     // The attach response precedes every live frame and the ready event.
     // Send replay data
     final replayData = session.replayBuffer.read();
+    ScrollDiag.event('REPLAY_SEND', replayData.length);
     if (replayData.isNotEmpty) {
       _sendToUi(ReplayEvent(
         sessionId: command.sessionId,
