@@ -3,6 +3,9 @@ package com.github.futpib.iroh_ssh_app
 import android.content.Intent
 import com.pravera.flutter_foreground_task.FlutterForegroundTaskPlugin
 import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode
+import io.flutter.embedding.android.RenderMode
+import io.flutter.embedding.android.TransparencyMode
 import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.android.TransparencyMode
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode
@@ -12,6 +15,10 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
+    override fun getBackgroundMode(): BackgroundMode = BackgroundMode.transparent
+    override fun getRenderMode(): RenderMode = RenderMode.texture
+    override fun getTransparencyMode(): TransparencyMode = TransparencyMode.transparent
+
     override fun getRenderMode(): RenderMode = RenderMode.texture
     override fun getTransparencyMode(): TransparencyMode = TransparencyMode.transparent
 
