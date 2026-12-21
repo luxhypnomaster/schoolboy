@@ -268,9 +268,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!widget.overlay && !_fileOperation && state == AppLifecycleState.resumed && _floating) {
-      unawaited(_hideFloating());
-    }
+    // Activity resume must not close the independent overlay.
   }
 
   @override
@@ -305,7 +303,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _showFloating({bool request = false}) async {
-    if (widget.overlay || _floating || !mounted || _session == null) return;
+    if (widget.overlay || _floating || !mounted) return;
     try {
       final allowed = request
           ? await ScrollAndroid.requestFloat()
@@ -319,7 +317,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         }
         return;
       }
-      _prefs.overlaySessionId = _session!.sessionId;
+      _prefs.overlaySessionId = _session?.sessionId;
       await _prefs.save();
       if (!mounted) return;
       _layoutScreenHeight = MediaQuery.sizeOf(context).height;
@@ -637,7 +635,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<void> _settings() async {
     final wasFloating = _floating;
-    await _hideFloating();
+    if (!widget.overlay) await _hideFloating();
     if (!mounted) return;
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -715,8 +713,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                 subtitle: Slider(
                   value: 1 - _prefs.opacity,
                   min: 0,
-                  max: .92,
-                  onChanged: (value) => update(() => _prefs.opacity = 1 - value),
+                  max: 1,
+                  onChanged: (value) {
+                    update(() => _prefs.opacity = 1 - value);
+                    if (mounted) setState(() {});
+                  },
                 ),
               ),
               ListTile(
@@ -754,6 +755,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (!mounted) return;
     _save();
     setState(() {});
+    if (widget.overlay && (action == 'close' || !_prefs.floating)) {
+      await _hideFloating();
+      return;
+    }
+    if (widget.overlay && _floating) await _resize();
     if (action == 'connections') await _connections();
     if (action == 'applyFont') _live();
     if (_prefs.floating &&
@@ -1365,7 +1371,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                               onVerticalDragUpdate: (event) => setState(
                                 () => _prefs.opacity =
                                     (_prefs.opacity - event.delta.dy / 220)
-                                        .clamp(.08, 1.0),
+                                        .clamp(0.0, 1.0),
                               ),
                               onVerticalDragEnd: (_) => _save(),
                               child: const SizedBox(
@@ -1426,7 +1432,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: _floating && !widget.overlay
-          ? const ColoredBox(color: Color(0xff0a1110), child: Center(child: Text('Свиток в плавающем режиме')))
+          ? const SizedBox.shrink()
           : session == null ? _chrome(null)
           : TerminalTab(
               key: _terminalTab,
