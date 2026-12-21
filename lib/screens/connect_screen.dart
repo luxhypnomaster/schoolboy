@@ -253,11 +253,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
       if (mounted) setState(() => _error = 'Не удалось открыть камеру: $e');
       return;
     }
-    if (result == null || !mounted) return;
+    // Use a non-nullable value in the closures below. In particular a
+    // result assigned inside try/catch is not promoted inside setState.
+    final String scanned = result ?? '';
+    if (scanned.isEmpty || !mounted) return;
     if (_pairing || _connecting) return;
     if (widget.scrollTmux != null) {
       try {
-        final qr = SchoolboyQr.parse(result);
+        final qr = SchoolboyQr.parse(scanned);
         if (qr != null) {
           if (qr.sample) {
             setState(() {
@@ -277,7 +280,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       }
     }
     setState(() {
-      _targetController.text = result.trim();
+      _targetController.text = scanned.trim();
       _targetError = null;
       _identitySelectionEdited = false;
       _selectIdentitiesForTarget();
