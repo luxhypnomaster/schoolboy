@@ -232,7 +232,12 @@ class BackgroundSession {
         final pty = SSHPtyConfig(width: _width, height: _height);
         final session = tmux == null
             ? await client.shell(pty: pty)
-            : await client.execute("exec tmux attach-session -f ignore-size -t '=$tmux'", pty: pty);
+            : await client.execute(
+                username == 'schoolboy' && tmux == 'schoolboy' && keysOnly
+                    ? "if tmux has-session -t '=schoolboy' 2>/dev/null; then exec tmux attach-session -f ignore-size -t '=schoolboy'; fi; printf 'Schoolboy is stopped. Run /usr/local/bin/schoolboy --agent-enter to start.\\n'; exec /bin/bash -l"
+                    : "exec tmux attach-session -f ignore-size -t '=$tmux'",
+                pty: pty,
+              );
         if (generation != _connectionGeneration) {
           session.close();
           return;
