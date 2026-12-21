@@ -108,9 +108,13 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       await ScrollAndroid.background();
       return;
     }
-    await FlutterForegroundTask.requestNotificationPermission();
-    if (!mounted) return;
-    await _showFloating(request: true);
+    try {
+      await ConnectScreen.ensureServiceStarted(activityAttached: true);
+      if (!mounted) return;
+      await _showFloating(request: true);
+    } catch (error) {
+      if (mounted) _notice('Не удалось запустить SSH-сервис: $error');
+    }
   }
 
   Future<void> _openMenuWindow() async {
