@@ -22,6 +22,50 @@ import 'package:iroh_ssh_app/models/ssh_session_info.dart';
 import 'package:iroh_ssh_app/screens/sessions_screen.dart';
 import 'package:iroh_ssh_app/widgets/network_settings_editor.dart';
 
+Future<void> ensureScrollServiceStarted({required bool activityAttached}) async {
+    if (!Platform.isAndroid) return;
+
+    final running = await FlutterForegroundTask.isRunningService;
+    if (!running) {
+      FlutterForegroundTask.init(
+        androidNotificationOptions: AndroidNotificationOptions(
+          channelId: 'iroh_ssh_foreground',
+          channelName: 'SSH Session',
+          channelDescription: 'Keeps SSH sessions alive in the background',
+          channelImportance: NotificationChannelImportance.LOW,
+          priority: NotificationPriority.LOW,
+        ),
+        iosNotificationOptions: const IOSNotificationOptions(),
+        foregroundTaskOptions: ForegroundTaskOptions(
+          eventAction: ForegroundTaskEventAction.nothing(),
+          autoRunOnBoot: false,
+          autoRunOnMyPackageReplaced: false,
+          allowWakeLock: true,
+          allowWifiLock: true,
+        ),
+      );
+
+      if (activityAttached) await FlutterForegroundTask.requestNotificationPermission();
+      final result = await FlutterForegroundTask.startService(
+        // dataSync covers the file transfers; specialUse keeps SSH sessions alive.
+        serviceTypes: const [
+          ForegroundServiceTypes.dataSync,
+          ForegroundServiceTypes.specialUse,
+        ],
+        notificationTitle: 'Свиток',
+        notificationText: 'Connecting...',
+        notificationButtons: [
+          NotificationButton(id: 'disconnect_all', text: 'Disconnect all'),
+        ],
+        callback: startCallback,
+      );
+      if (!await FlutterForegroundTask.isRunningService) {
+        throw StateError('SSH service failed to start: $result');
+      }
+    }
+  }
+
+
 class ConnectScreen extends StatefulWidget {
   final bool returnResult;
   final SavedConnection? autoProfile;
@@ -270,48 +314,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
     super.dispose();
   }
 
-  static Future<void> ensureServiceStarted({required bool activityAttached}) async {
-    if (!Platform.isAndroid) return;
-
-    final running = await FlutterForegroundTask.isRunningService;
-    if (!running) {
-      FlutterForegroundTask.init(
-        androidNotificationOptions: AndroidNotificationOptions(
-          channelId: 'iroh_ssh_foreground',
-          channelName: 'SSH Session',
-          channelDescription: 'Keeps SSH sessions alive in the background',
-          channelImportance: NotificationChannelImportance.LOW,
-          priority: NotificationPriority.LOW,
-        ),
-        iosNotificationOptions: const IOSNotificationOptions(),
-        foregroundTaskOptions: ForegroundTaskOptions(
-          eventAction: ForegroundTaskEventAction.nothing(),
-          autoRunOnBoot: false,
-          autoRunOnMyPackageReplaced: false,
-          allowWakeLock: true,
-          allowWifiLock: true,
-        ),
-      );
-
-      if (activityAttached) await FlutterForegroundTask.requestNotificationPermission();
-      final result = await FlutterForegroundTask.startService(
-        // dataSync covers the file transfers; specialUse keeps SSH sessions alive.
-        serviceTypes: const [
-          ForegroundServiceTypes.dataSync,
-          ForegroundServiceTypes.specialUse,
-        ],
-        notificationTitle: 'Свиток',
-        notificationText: 'Connecting...',
-        notificationButtons: [
-          NotificationButton(id: 'disconnect_all', text: 'Disconnect all'),
-        ],
-        callback: startCallback,
-      );
-      if (!await FlutterForegroundTask.isRunningService) {
-        throw StateError('SSH service failed to start: $result');
-      }
-    }
-  }
 
   Future<void> _connectTo(
     String target, {
@@ -440,7 +442,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           : savedTarget;
 
       if (Platform.isAndroid) {
-        await ensureServiceStarted(activityAttached: !scroll);
+        await ensureScrollServiceStarted(activityAttached: !scroll);
 
         // Send connect command via IPC and wait for connected event
         final completer = Completer<SshSessionInfo>();
