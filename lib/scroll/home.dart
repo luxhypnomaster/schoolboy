@@ -671,15 +671,23 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _settings() async {
     await _openMenuWindow();
     if (!mounted) return;
-    final action = await showModalBottomSheet<String>(
+    String? action;
+    try {
+    action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: const Color(0xff101817),
       isScrollControlled: true,
+      isDismissible: true,
+      enableDrag: true,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => SafeArea(
           child: ListView(
             shrinkWrap: true,
             children: [
+              ListTile(
+                leading: IconButton(icon: const Icon(Icons.arrow_back), tooltip: 'Назад', onPressed: () => Navigator.pop(context)),
+                title: const Text('Настройки'),
+              ),
               ListTile(
                 leading: const Icon(Icons.hub_outlined),
                 title: const Text('Подключения'),
@@ -712,8 +720,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                     ),
                   ],
                   selected: {_prefs.pink},
-                  onSelectionChanged: (value) =>
-                      update(() => _prefs.pink = value.single),
+                  onSelectionChanged: (value) { update(() => _prefs.pink = value.single); _save(); if (mounted) setState(() {}); },
                 ),
               ),
               ListTile(
@@ -725,8 +732,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                   min: 16,
                   max: 384,
                   divisions: 23,
-                  onChanged: (value) =>
-                      update(() => _prefs.clipBytes = value.round() * 1024),
+                  onChanged: (value) { update(() => _prefs.clipBytes = value.round() * 1024); _save(); },
                 ),
               ),
               ListTile(
@@ -736,13 +742,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                   min: 8,
                   max: 28,
                   divisions: 20,
-                  onChanged: (value) => update(() => _prefs.fontSize = value),
+                  onChanged: (value) { update(() => _prefs.fontSize = value); _save(); if (mounted) setState(() {}); },
                 ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.refresh),
-                title: const Text('Применить масштаб'),
-                onTap: () => Navigator.pop(context, 'applyFont'),
               ),
               ListTile(
                 title: Text('Прозрачность фона — ${((1 - _prefs.opacity) * 100).round()}%'),
@@ -752,6 +753,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                   max: .92,
                   onChanged: (value) {
                     update(() => _prefs.opacity = 1 - value);
+                    _save();
                     if (mounted) setState(() {});
                   },
                 ),
@@ -762,7 +764,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                   value: _prefs.height,
                   min: .08,
                   max: .88,
-                  onChanged: (value) => update(() => _prefs.height = value),
+                  onChanged: (value) { update(() => _prefs.height = value); _save(); if (mounted) setState(() {}); },
                 ),
               ),
 
@@ -771,12 +773,14 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         ),
       ),
     );
-    await _closeMenuWindow();
+    } finally {
+      await _closeMenuWindow();
+    }
     if (!mounted) return;
     _save();
     setState(() {});
     if (action == 'connections') await _connections();
-    if (action == 'applyFont') _live();
+
   }
 
   Future<T> _withClipboard<T>(Future<T> Function() operation) async {
@@ -1147,7 +1151,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       onVerticalDragUpdate: (event) {
         _prefs.edgeY =
             (_prefs.edgeY + event.delta.dy / max(200, _layoutScreenHeight - 72))
-                .clamp(.75, .98);
+                .clamp(.35, .98);
         _scheduleResize();
       },
       onVerticalDragEnd: (_) => _save(),
