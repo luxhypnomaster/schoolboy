@@ -154,6 +154,26 @@ jobs:
           grep -F "ROLLBACK PASS" /tmp/recovery-test.log
           sudo pgrep -u schoolboy -x iroh-ssh
           test "$before" = "$(sudo sha256sum "$old" "$keys/irohssh_ed25519" "$keys/irohssh_ed25519.pub")"
+      - name: QR without agent session and real key registration
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux qrencode openssh-server
+          sudo systemctl start ssh
+          cargo build --locked --release --manifest-path rust/Cargo.toml --features linux-pair --bin schoolboy-pair-wire --example scroll_compat
+          sudo install -d /usr/local/libexec/schoolboy
+          sudo install -m 755 linux/schoolboy/schoolboy-pair rust/target/release/schoolboy-pair-wire /usr/local/libexec/schoolboy/
+          ! sudo -u schoolboy -H tmux has-session -t '=schoolboy'
+          sudo -u schoolboy -H timeout 45s /usr/local/libexec/schoolboy/schoolboy-pair > /tmp/qr-test.log 2>&1 &
+          p=$!
+          for i in {1..35}; do
+            if grep -q 'Отсканируйте QR' /tmp/qr-test.log && grep -q '▀\|█' /tmp/qr-test.log; then break; fi
+            sleep 1
+          done
+          grep -q 'Отсканируйте QR' /tmp/qr-test.log
+          grep -q '▀\|█' /tmp/qr-test.log
+          ! sudo -u schoolboy -H tmux has-session -t '=schoolboy'
+          wait "$p" || test "$?" = 124
+          python3 scripts/test-schoolboy-pair.py rust/target/release/schoolboy-pair-wire rust/target/release/examples/scroll_compat
   publish:
     needs: [lifecycle, integration]
     runs-on: ubuntu-24.04
@@ -180,10 +200,10 @@ jobs:
           chmod +x release/iroh-ssh
           release/iroh-ssh version
           (cd release && sha256sum schoolboy upgrade-iroh.sh upgrade-cumulative.sh schoolboy.desktop schoolboy.png install-universal.sh install.sh upgrade-iroh-standalone.sh schoolboy-pair schoolboy-pair-wire >> SHA256SUMS)
-          tar -C release -czf schoolboy-linux-iroh-1.3.0-r6.tar.gz .
-          sha256sum schoolboy-linux-iroh-1.3.0-r6.tar.gz > LINUX-SHA256SUMS
+          tar -C release -czf schoolboy-linux-iroh-1.3.0-r7.tar.gz .
+          sha256sum schoolboy-linux-iroh-1.3.0-r7.tar.gz > LINUX-SHA256SUMS
       - name: Publish cumulative candidate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create schoolboy-linux-iroh-1.3.0-r6 schoolboy-linux-iroh-1.3.0-r6.tar.gz LINUX-SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Schoolboy Linux Iroh 1.3.0 r6" --notes "Cumulative candidate. Mock Pi lifecycle CI; real Pi and Android acceptance required."
+          gh release create schoolboy-linux-iroh-1.3.0-r7 schoolboy-linux-iroh-1.3.0-r7.tar.gz LINUX-SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Schoolboy Linux Iroh 1.3.0 r7" --notes "Cumulative candidate. Mock Pi lifecycle CI; real Pi and Android acceptance required."
