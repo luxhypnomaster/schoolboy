@@ -110,13 +110,14 @@ jobs:
           before=$(sudo sha256sum "$old" "$keys/irohssh_ed25519" "$keys/irohssh_ed25519.pub")
           cp -a release failure
           mv failure/iroh-ssh failure/real-iroh
+          sudo install -m 755 failure/real-iroh /usr/local/bin/iroh-ci-real
           cat > failure/iroh-ssh <<EOF
           #!/bin/bash
           if [[ \$1 == server ]]; then
             printf broken > "$keys/irohssh_ed25519"
             exit 42
           fi
-          exec "$PWD/failure/real-iroh" "\$@"
+          exec /usr/local/bin/iroh-ci-real "\$@"
           EOF
           chmod +x failure/iroh-ssh failure/real-iroh
           (cd failure && sed -i "/  iroh-ssh$/d" SHA256SUMS && sha256sum iroh-ssh >> SHA256SUMS)
@@ -148,7 +149,9 @@ jobs:
           test "$before" = "$(sudo sha256sum "$old" "$keys/irohssh_ed25519" "$keys/irohssh_ed25519.pub")"
           sudo pkill -TERM -u schoolboy -x iroh-ssh
           sleep 5
-          if sudo bash linux/schoolboy/upgrade-iroh-standalone.sh "$PWD/failure" recover; then exit 1; fi
+          if sudo bash linux/schoolboy/upgrade-iroh-standalone.sh "$PWD/failure" recover > /tmp/recovery-test.log 2>&1; then cat /tmp/recovery-test.log; exit 1; fi
+          cat /tmp/recovery-test.log
+          grep -F "ROLLBACK PASS" /tmp/recovery-test.log
           sudo pgrep -u schoolboy -x iroh-ssh
           test "$before" = "$(sudo sha256sum "$old" "$keys/irohssh_ed25519" "$keys/irohssh_ed25519.pub")"
   publish:
