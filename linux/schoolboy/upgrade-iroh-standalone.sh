@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-[[ $EUID == 0 && $# == 1 ]]
+[[ $EUID == 0 && $# -ge 1 && $# -le 2 ]]
+mode=${2:-live}
 umask 077
 install -d -m 700 /var/log/schoolboy /var/lib/schoolboy/upgrade-backups
 exec > >(tee -a "$(mktemp /var/log/schoolboy/iroh.XXXXXXXX.log)") 2>&1
@@ -13,13 +14,27 @@ home=$(getent passwd schoolboy | cut -d: -f6)
 old="$home/.local/bin/iroh-ssh"
 keys="$home/.config/iroh-ssh"
 [[ -f $old && ! -L $old && -d $keys ]]
-mapfile -t pids < <(pgrep -u schoolboy -x iroh-ssh)
+mapfile -t pids < <(pgrep -u schoolboy -x iroh-ssh || true)
+if [[ $mode == recover ]]; then
+  [[ ${#pids[@]} == 0 ]]
+  # Require evidence of the prior standalone installation and unchanged binary/keys.
+  found=0
+  for b in /var/lib/schoolboy/upgrade-backups/standalone.*; do
+    [[ -f $b/iroh-ssh && -f $b/keys.tar && $(stat -c %u "$b") == 0 ]] || continue
+    cmp -s "$old" "$b/iroh-ssh" || continue
+    tar -df "$b/keys.tar" -C "$home/.config" >/dev/null 2>&1 || continue
+    found=1; break
+  done
+  [[ $found == 1 ]] || { echo "No matching standalone recovery backup"; exit 1; }
+  args=("$old" server --persist --key-dir "$keys" --ssh-port 22)
+else
 [[ ${#pids[@]} == 1 ]]
 pid=${pids[0]}
 [[ $(readlink -e /proc/$pid/exe) == "$old" ]]
 grep -q 'session-.*\.scope' /proc/$pid/cgroup
 mapfile -d '' -t args < /proc/$pid/cmdline
 [[ "${args[*]}" == "$old server --persist --key-dir $keys --ssh-port 22" ]]
+fi
 vault=$(mktemp -d /var/lib/schoolboy/upgrade-backups/standalone.XXXXXXXX)
 cp -a "$old" "$vault/iroh-ssh"
 tar -cpf "$vault/keys.tar" -C "$home/.config" iroh-ssh
@@ -46,7 +61,7 @@ cleanup(){ rc=$?; trap - EXIT; rm -f "$stage"; if ((armed)); then
   echo "ROLLBACK PASS"
 fi; exit "$rc"; }
 trap cleanup EXIT
-stop "$pid"
+if [[ $mode != recover ]]; then stop "$pid"; fi
 armed=1
 mv -f "$stage" "$old"
 start
