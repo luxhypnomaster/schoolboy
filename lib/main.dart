@@ -9,12 +9,13 @@ import 'package:iroh_ssh_app/src/rust/frb_generated.dart';
 import 'package:iroh_ssh_app/screens/connect_screen.dart';
 import 'package:iroh_ssh_app/screens/sessions_screen.dart';
 import 'package:iroh_ssh_app/scroll/home.dart';
+import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
 
-  if (Platform.isAndroid) {
+  if (Platform.isAndroid && !await FlutterOverlayWindow.isActive()) {
     FlutterForegroundTask.initCommunicationPort();
   }
 
@@ -25,9 +26,10 @@ Future<void> main() async {
 @pragma('vm:entry-point')
 Future<void> overlayMain() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await RustLib.init();
   runApp(MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: Colors.transparent, canvasColor: Colors.transparent),
+    theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: const Color(0xff101817), canvasColor: const Color(0xff101817)),
     home: const ScrollHome(existing: [], overlay: true),
   ));
 }
@@ -50,7 +52,7 @@ class _IrohSshAppState extends State<IrohSshApp> {
   void initState() {
     super.initState();
     if (Platform.isAndroid) {
-      _checkExistingService();
+      _checked = true;
     } else {
       _checked = true;
     }
