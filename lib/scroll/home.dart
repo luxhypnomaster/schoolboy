@@ -713,7 +713,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                 subtitle: Slider(
                   value: 1 - _prefs.opacity,
                   min: 0,
-                  max: 1,
+                  max: .92,
                   onChanged: (value) {
                     update(() => _prefs.opacity = 1 - value);
                     if (mounted) setState(() {});
@@ -1371,7 +1371,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                               onVerticalDragUpdate: (event) => setState(
                                 () => _prefs.opacity =
                                     (_prefs.opacity - event.delta.dy / 220)
-                                        .clamp(0.0, 1.0),
+                                        .clamp(.08, 1.0),
                               ),
                               onVerticalDragEnd: (_) => _save(),
                               child: const SizedBox(
