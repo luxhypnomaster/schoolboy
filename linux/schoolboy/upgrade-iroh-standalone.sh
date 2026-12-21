@@ -31,7 +31,7 @@ id_before=$(identity "$old")
 stage=$(mktemp "$home/.local/bin/.iroh.XXXXXXXX")
 install -o schoolboy -g "$(id -gn schoolboy)" -m 755 iroh-ssh "$stage"
 [[ $(identity "$stage") == "$id_before" && $(snapshot) == "$before" ]]
-start(){ runuser -u schoolboy -H -- bash -c 'cd "$HOME"; nohup "$@" </dev/null >>"$HOME/.config/iroh-server.log" 2>&1 &' bash "${args[@]}" 9>&-; }
+start(){ runuser -u schoolboy -- bash -c 'cd "$HOME"; nohup "$@" </dev/null >>"$HOME/.config/iroh-server.log" 2>&1 &' bash "${args[@]}" 9>&-; }
 stop(){ kill -TERM "$1"; for i in {1..30}; do [[ ! -e /proc/$1 ]] && return 0; sleep 1; done; return 1; }
 armed=0
 cleanup(){ rc=$?; trap - EXIT; rm -f "$stage"; if ((armed)); then
@@ -40,7 +40,10 @@ cleanup(){ rc=$?; trap - EXIT; rm -f "$stage"; if ((armed)); then
   for p in "${live[@]}"; do [[ $(readlink /proc/$p/exe) == "$old" ]] && stop "$p" || exit 1; done
   cp -a "$vault/iroh-ssh" "$old"
   tar -xpf "$vault/keys.tar" -C "$home/.config"
-  start
+  start || { echo "ROLLBACK FAILED: cannot start Iroh"; exit 1; }
+  sleep 5
+  pgrep -u schoolboy -x iroh-ssh >/dev/null && [[ $(identity "$old") == "$id_before" && $(snapshot) == "$before" ]] || { echo "ROLLBACK FAILED: verification"; exit 1; }
+  echo "ROLLBACK PASS"
 fi; exit "$rc"; }
 trap cleanup EXIT
 stop "$pid"
