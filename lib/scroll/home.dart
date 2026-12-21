@@ -55,7 +55,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   bool _resumeFloating = false;
   bool _clipboardBusy = false;
   double _width = 1;
-  double _swipeDistance = 0;
+  Offset? _swipeStart;
+  int? _swipePointer;
+  int _menuDepth = 0;
   Terminal? _liveTerminal;
   double _layoutScreenHeight = 600;
   StreamSubscription<dynamic>? _overlayMessages;
@@ -96,7 +98,33 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _expanded = false;
       _width = .045;
     } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _initialize());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _launchOverlay());
+    }
+  }
+
+  Future<void> _launchOverlay() async {
+    _preferences = await ScrollPreferences.load();
+    if (!mounted) return;
+    if (await FlutterOverlayWindow.isActive()) {
+      await ScrollAndroid.background();
+      return;
+    }
+    await _showFloating(request: true);
+  }
+
+  Future<void> _openMenuWindow() async {
+    if (!widget.overlay) return;
+    if (_menuDepth++ == 0) {
+      await ScrollAndroid.window(width: 1, height: 1, edgeY: _prefs.edgeY, edgeAnchor: false, serviceMenu: true);
+      await ScrollAndroid.focus(true);
+    }
+  }
+
+  Future<void> _closeMenuWindow() async {
+    if (!widget.overlay || _menuDepth == 0) return;
+    if (--_menuDepth == 0) {
+      await ScrollAndroid.focus(false);
+      await _resize();
     }
   }
 
@@ -231,6 +259,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       });
       // An overlay attaches only to an existing session; it must not
       // start a second connection or launch Activity-only profile routes.
+      if (widget.overlay && existing == null && !preferences.disconnected && profile != null) {
+        await _connectSaved();
+      }
       if (widget.overlay) return;
       if (profile == null) {
         await _connections();
@@ -321,7 +352,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         }
         return;
       }
-      _prefs.overlaySessionId = _session?.sessionId;
+      _prefs.floating = true;
+      _prefs.overlaySessionId = _session?.sessionId ?? _prefs.overlaySessionId;
       await _prefs.save();
       if (!mounted) return;
       _layoutScreenHeight = MediaQuery.sizeOf(context).height;
@@ -387,7 +419,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _resize() async {
-    if (!_floating) return;
+    if (!_floating || _menuDepth > 0) return;
     await ScrollAndroid.window(
       width: _width,
       height: _prefs.height,
@@ -426,7 +458,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     final restore = _floating;
     _profileRoute = true;
     try {
-      await _hideFloating();
+      await _openMenuWindow();
       if (!mounted) return;
       final result = await Navigator.of(context).push<SshSessionInfo>(
         MaterialPageRoute(
@@ -466,6 +498,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       if (restore && _prefs.floating) await _showFloating();
     } finally {
       _profileRoute = false;
+      await _closeMenuWindow();
     }
   }
 
@@ -480,11 +513,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _profileRoute = true;
     setState(() => _connecting = true);
     try {
+      await _openMenuWindow();
       final result = await Navigator.of(context).push<SshSessionInfo>(
         PageRouteBuilder(
           transitionDuration: Duration.zero,
           reverseTransitionDuration: Duration.zero,
-          opaque: false,
+          opaque: true,
           pageBuilder: (_, _, _) => ConnectScreen(
             returnResult: true,
             scrollTmux: _prefs.tmux,
@@ -505,6 +539,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       }
     } finally {
       _profileRoute = false;
+      await _closeMenuWindow();
     }
   }
 
@@ -557,6 +592,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _connecting = false;
       _retry = null;
       _prefs.target = session.displayName;
+      _prefs.overlaySessionId = session.sessionId;
       _prefs.disconnected = false;
     });
     _save();
@@ -638,11 +674,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _settings() async {
-    final wasFloating = _floating;
-    if (!widget.overlay) await _hideFloating();
+    await _openMenuWindow();
     if (!mounted) return;
     final action = await showModalBottomSheet<String>(
       context: context,
+      backgroundColor: const Color(0xff101817),
+      isScrollControlled: true,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => SafeArea(
           child: ListView(
@@ -733,44 +770,18 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                   onChanged: (value) => update(() => _prefs.height = value),
                 ),
               ),
-              SwitchListTile(
-                title: const Text('Плавающий режим'),
-                value: _prefs.floating,
-                onChanged: (value) => update(() => _prefs.floating = value),
-              ),
-              ListTile(
-                leading: const Icon(Icons.picture_in_picture_alt),
-                title: const Text('Открыть плавающее окно'),
-                onTap: () {
-                  _prefs.floating = true;
-                  Navigator.pop(context, 'float');
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.close),
-                title: const Text('Закрыть плавающее окно'),
-                onTap: () => Navigator.pop(context, 'close'),
-              ),
+
             ],
           ),
         ),
       ),
     );
+    await _closeMenuWindow();
     if (!mounted) return;
     _save();
     setState(() {});
-    if (widget.overlay && (action == 'close' || !_prefs.floating)) {
-      await _hideFloating();
-      return;
-    }
-    if (widget.overlay && _floating) await _resize();
     if (action == 'connections') await _connections();
     if (action == 'applyFont') _live();
-    if (_prefs.floating &&
-        action != 'close' &&
-        (wasFloating || action != 'connections')) {
-      await _showFloating(request: true);
-    }
   }
 
   Future<T> _withClipboard<T>(Future<T> Function() operation) async {
@@ -850,7 +861,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (_editorOpen || !mounted) return;
     _editorOpen = true;
     _resumeFloating = _floating;
-    if (_floating) await ScrollAndroid.focus(true);
+    await _openMenuWindow();
     if (!mounted) return;
     final submitted = await showDialog<bool>(
       context: context,
@@ -917,8 +928,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     );
     if (submitted != true) _draft.clear();
     _editorOpen = false;
-    if (_floating) await ScrollAndroid.focus(false);
-    if (mounted && _resumeFloating && _prefs.floating) await _showFloating();
+    await _closeMenuWindow();
   }
 
   bool _sendDraft(Terminal terminal) {
@@ -1140,7 +1150,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       onTap: () => _setExpanded(true),
       onVerticalDragUpdate: (event) {
         _prefs.edgeY =
-            (_prefs.edgeY + event.delta.dy / max(200, _layoutScreenHeight - 18))
+            (_prefs.edgeY + event.delta.dy / max(200, _layoutScreenHeight - 72))
                 .clamp(.75, .98);
         _scheduleResize();
       },
@@ -1156,9 +1166,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           _setExpanded(_width > .24 || (event.primaryVelocity ?? 0) < -250),
       onHorizontalDragCancel: () => _setExpanded(false),
       child: SizedBox(
-        width: 12,
-        height: 18,
-        child: Align(alignment: Alignment.centerRight, child: Container(width: 3, height: 16, color: const Color(0x9939ff14))),
+        width: 24,
+        height: 72,
+        child: Align(alignment: Alignment.center, child: Container(width: 3, height: 18, color: const Color(0xff39ff14))),
       ),
     ),
   );
@@ -1210,7 +1220,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _liveTerminal = terminal;
     final showStrip = widget.overlay && _floating && !_expanded;
     final hidePanel = showStrip;
-    return Stack(
+    return Listener(
+      onPointerDown: (event) { if (!hidePanel && _menuDepth == 0 && !_selecting && _swipePointer == null) { _swipePointer = event.pointer; _swipeStart = event.position; } else { _swipeStart = null; } },
+      onPointerCancel: (event) { if (_swipePointer == event.pointer) { _swipePointer = null; _swipeStart = null; } },
+      onPointerUp: (event) { if (_swipePointer != event.pointer) return; final start = _swipeStart; _swipePointer = null; _swipeStart = null; if (start == null || _selecting || _zooming || _menuDepth != 0) return; final delta = event.position - start; if (delta.dx > 36 && delta.dx > delta.dy.abs() * 2) unawaited(_setExpanded(false)); },
+      child: Stack(
       fit: StackFit.expand,
       children: [
         Offstage(
@@ -1236,11 +1250,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                   children: [
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onHorizontalDragStart: _floating ? (_) => _swipeDistance = 0 : null,
-                      onHorizontalDragUpdate: _floating ? (event) => _swipeDistance += event.delta.dx : null,
-                      onHorizontalDragEnd: _floating ? (event) {
-                        if (_swipeDistance > 16 || (event.primaryVelocity ?? 0) > 120) _setExpanded(false);
-                      } : null,
                       child: Row(
                         children: [
                           _icon(
@@ -1379,8 +1388,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                         },
                         onVerticalDragEnd: (_) => _save(),
                         child: const SizedBox(
-                          height: 8,
-                          width: 120,
+                          height: 24,
+                          width: double.infinity,
                           child: Center(
                             child: SizedBox(
                               width: 48,
@@ -1397,11 +1406,14 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         ),
         if (hidePanel) _strip(),
       ],
-    );
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.overlay) {
+      return Scaffold(backgroundColor: Colors.transparent, body: Center(child: TextButton(onPressed: _launchOverlay, child: const Text('Запустить Свиток'))));
+    }
     if (_preferences == null) {
       return Scaffold(backgroundColor: widget.overlay ? Colors.transparent : null, body: widget.overlay ? const SizedBox.shrink() : const Center(child: CircularProgressIndicator()));
     }
