@@ -46,6 +46,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onPostResume() {
         super.onPostResume()
         resumed = true
+        ScrollDiagnostics.record(this, "ACTIVITY_RESUME")
         val action = pendingFileAction
         pendingFileAction = null
         action?.invoke()
@@ -53,6 +54,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onPause() {
         resumed = false
+        ScrollDiagnostics.record(this, "ACTIVITY_PAUSE")
         super.onPause()
     }
 
@@ -62,6 +64,8 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        ScrollDiagnostics.record(this, "ACTIVITY_ENGINE_CREATE")
+        ScrollDiagnostics.register(messenger, this)
         AppUpdates.register(messenger, this)
         MediaStoreSaver.register(messenger, this)
         val channel = MethodChannel(messenger, "schoolboy/scroll")
@@ -100,6 +104,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        ScrollDiagnostics.record(this, "ACTIVITY_DESTROY")
         scrollChannel?.setMethodCallHandler(null)
         scrollFiles?.close()
         super.onDestroy()
