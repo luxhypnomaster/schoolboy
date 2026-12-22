@@ -15,9 +15,9 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         private var lifecycleListenerRegistered = false
+        private var launchOwner: MainActivity? = null
     }
     private var resumed = false
-    private var launchClaimed = false
     private var pendingFileAction: (() -> Unit)? = null
     private fun withVisibleActivity(result: MethodChannel.Result, action: () -> Unit) {
         if (resumed) { action(); return }
@@ -76,12 +76,12 @@ class MainActivity : FlutterFragmentActivity() {
             try {
                 when (call.method) {
                     "claimLaunch" -> {
-                        if (launchClaimed) result.success(false) else {
-                            launchClaimed = true
+                        if (launchOwner != null) result.success(false) else {
+                            launchOwner = this
                             result.success(true)
                         }
                     }
-                    "releaseLaunch" -> { launchClaimed = false; result.success(true) }
+                    "releaseLaunch" -> { if (launchOwner === this) launchOwner = null; result.success(true) }
                     "import" -> withVisibleActivity(result) { checkNotNull(scrollFiles).importFile(result) }
                     "export" -> withVisibleActivity(result) { checkNotNull(scrollFiles).exportFile(
                         checkNotNull(call.argument<String>("path")),
@@ -116,6 +116,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onDestroy() {
         ScrollDiagnostics.record(this, "ACTIVITY_DESTROY")
+        if (launchOwner === this) launchOwner = null
         scrollChannel?.setMethodCallHandler(null)
         scrollFiles?.close()
         super.onDestroy()
