@@ -17,6 +17,7 @@ class ScrollTerminal extends StatefulWidget {
     required this.onNotice,
     this.fontSize = 13,
     this.onOlder,
+    this.onNewer,
     this.onZoom,
     this.onZoomEnd,
   });
@@ -28,6 +29,7 @@ class ScrollTerminal extends StatefulWidget {
   final ValueChanged<String> onNotice;
   final double fontSize;
   final VoidCallback? onOlder;
+  final VoidCallback? onNewer;
   final ValueChanged<double>? onZoom;
   final VoidCallback? onZoomEnd;
 
@@ -160,6 +162,11 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     }
   }
 
+  void toStart() {
+    _follow = false;
+    if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.minScrollExtent);
+  }
+
   void showPrepended(int lines) {
     _follow = false;
     final render = _view.currentState?.renderTerminal;
@@ -179,6 +186,8 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     if (delta < 0 && next <= position.minScrollExtent && !selecting) {
       _follow = false;
       widget.onOlder?.call();
+    } else if (delta > 0 && next >= position.maxScrollExtent && !selecting) {
+      widget.onNewer?.call();
     }
   }
 

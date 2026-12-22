@@ -1,3 +1,4 @@
+import '../scroll/history_page.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File, Platform;
@@ -819,6 +820,7 @@ class BackgroundSession {
   }
 
   bool _capturingHistory = false;
+  String? _historyBuffer;
 
   /// A separate read-only SSH channel captures logical lines from the active
   /// tmux pane without entering copy-mode or writing to either terminal.
@@ -841,9 +843,22 @@ class BackgroundSession {
     _capturingHistory = true;
     SSHSession? capture;
     try {
-      capture = await client.execute(
-        "tmux capture-pane -p -e -J -S ${start ?? (recent ? -200 : -10000)} ${end == null ? '' : '-E $end'} -t '=$target:'",
-      ).timeout(const Duration(seconds: 5));
+      String command;
+      if (start == null) {
+        command = "tmux capture-pane -p -e -J -S -${recent ? 200 : 10000} -t '=$target:'";
+      } else {
+        if (end == null) {
+          final old = _historyBuffer;
+          final buffer = 'scroll_${DateTime.now().microsecondsSinceEpoch}';
+          _historyBuffer = buffer;
+          command = "${old == null ? '' : 'tmux delete-buffer -b $old; '}tmux capture-pane -e -J -S - -b $buffer -t '=$target:' && ${historyPageCommand(buffer, start, null)}";
+        } else {
+          final buffer = _historyBuffer;
+          if (buffer == null) throw StateError('history snapshot unavailable');
+          command = historyPageCommand(buffer, start, end);
+        }
+      }
+      capture = await client.execute(command).timeout(const Duration(seconds: 5));
       var total = 0;
       await for (final data in capture.stdout.timeout(const Duration(seconds: 8))) {
         total += data.length;

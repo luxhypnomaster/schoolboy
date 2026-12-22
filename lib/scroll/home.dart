@@ -45,7 +45,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   var _terminalTab = GlobalKey<TerminalTabState>();
   Terminal? _history;
   int _historyStart = -2000;
-  String _historyText = '';
+  bool _historyAtStart = false;
   Terminal? _liveMirror;
   String? _lastCapture;
   Timer? _outputPoll;
@@ -1354,7 +1354,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       setState(() {
         _history = history;
         _historyStart = -2000;
-        _historyText = text;
+        _historyAtStart = text.split('\n').length <= 2000;
         _liveMirror = null;
         _readingHistory = false;
       });
@@ -1370,27 +1370,28 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _olderHistory() async {
+  Future<void> _olderHistory() => _pageHistory(true);
+  Future<void> _newerHistory() => _pageHistory(false);
+
+  Future<void> _pageHistory(bool older) async {
     final tab = _terminalTab.currentState;
     final previous = _history;
     if (tab == null || previous == null || _readingHistory || tab.historyBusy || _selecting) return;
+    if (older && _historyAtStart) return;
+    if (!older && _historyStart == -2000) { _live(); return; }
     setState(() => _readingHistory = true);
     try {
-      final start = _historyStart - 2000;
-      final page = await tab.captureHistory(start: start, end: _historyStart - 1);
+      final start = _historyStart + (older ? -2000 : 2000);
+      final page = await tab.captureHistory(start: start, end: start + 1999);
       if (!mounted || _history != previous || tab != _terminalTab.currentState) return;
-      if (page.trim().isEmpty) { _notice('Начало доступной истории.'); return; }
-      final combined = page.endsWith('\n') ? page + _historyText : '$page\n$_historyText';
-      final snapshot = _snapshot(combined);
-      if (snapshot.buffer.height <= previous.buffer.height) {
-        _notice('Достигнут предел локального просмотра.');
-        return;
-      }
-      final added = snapshot.buffer.height - previous.buffer.height;
-      setState(() { _historyStart = start; _historyText = combined; _history = snapshot; });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _viewport.currentState?.showPrepended(added));
+      if (page.isEmpty) { setState(() => _historyAtStart = true); return; }
+      final snapshot = _snapshot(page);
+      setState(() { _historyStart = start; _historyAtStart = page.split('\n').length <= 2000; _history = snapshot; });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (older) { _viewport.currentState?.toLive(); } else { _viewport.currentState?.toStart(); }
+      });
     } catch (_) {
-      if (mounted) _notice('Не удалось загрузить предыдущую историю.');
+      if (mounted) _notice('Не удалось загрузить страницу истории.');
     } finally {
       if (mounted) setState(() => _readingHistory = false);
     }
@@ -1487,9 +1488,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                   children: [
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        heightFactor: 1,
+                      child: SizedBox(
+                        height: 24,
                         child: Row(
                         children: [
                           _icon(
@@ -1532,9 +1532,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                     key: _viewport,
                                     terminal: _history ?? _liveMirror ?? terminal,
                                     resize:
-                                        !hidePanel && _menuDepth == 0 && !_gesturing && !_zooming,
+                                        _history == null && !hidePanel && _menuDepth == 0 && !_gesturing && !_zooming,
                                     fontSize: _prefs.fontSize,
                                     onOlder: _history != null ? _olderHistory : _openHistory,
+                                    onNewer: _history != null ? _newerHistory : null,
                                     onZoom: (size) => setState(() {
                                       _zooming = true;
                                       _prefs.fontSize = size;
