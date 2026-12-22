@@ -22,6 +22,16 @@ esac
 
 export CARGOKIT_RUST_TOOLCHAIN=1.100.1
 flutter pub get --enforce-lockfile
+python3 - <<'PY'
+import json, pathlib, urllib.parse
+config = pathlib.Path('.dart_tool/package_config.json').resolve()
+package = next(p for p in json.loads(config.read_text())['packages'] if p['name'] == 'flutter_overlay_window')
+uri = urllib.parse.urljoin(config.as_uri(), package['rootUri'])
+root = pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(uri).path))
+target = root / 'android/src/main/java/flutter/overlay/window/flutter_overlay_window/OverlayService.java'
+assert 'd272e2c' in str(root), root
+target.write_bytes(pathlib.Path('patches/overlay-focus/OverlayService.java').read_bytes())
+PY
 flutter build apk --dart-define=UPDATE_SCANNER=mlkit --target-platform "$platform" \
   --build-name "$version_name" --build-number "$version_code"
 git diff --exit-code -- pubspec.lock rust/Cargo.lock
