@@ -242,6 +242,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         }
       }
     } else if (!widget.overlay && message['scroll'] == 'import') {
+      if (_fileOperation) return;
       _fileOperation = true;
       try {
         final file = await ScrollAndroid.importFile();
@@ -257,6 +258,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     } else if (widget.overlay && message['scroll'] == 'imported') {
       if (mounted) _appendDraft(message['text'] as String);
     } else if (!widget.overlay && message['scroll'] == 'export') {
+      if (_fileOperation) return;
       _fileOperation = true;
       try {
         final file = File(message['path'] as String);
@@ -353,8 +355,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       case 'metricsChanged':
         if (_floating) await _resize();
       case 'showScroll':
-        if (!widget.overlay) await _launchOverlay();
-        else if (_floating) await _setExpanded(true);
+        if (!widget.overlay) {
+          await _launchOverlay();
+        } else if (_floating) {
+          await _setExpanded(true);
+        }
       case 'shownActivity':
         break;
       case 'sharedFile':
@@ -621,6 +626,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     setState(() => _connecting = true);
     try {
       await _openMenuWindow();
+      if (!mounted) return;
       final result = await Navigator.of(context).push<SshSessionInfo>(
         PageRouteBuilder(
           transitionDuration: Duration.zero,
@@ -1185,6 +1191,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       return;
     }
     await _openMenuWindow();
+    if (!mounted) return;
     final action = await showMenu<String>(
       context: context,
       position: const RelativeRect.fromLTRB(12, 72, 12, 12),
@@ -1362,7 +1369,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     // The SSH stream is the primary live view; a recent tmux capture is
     // only a watchdog fallback for output that didn't arrive via the stream.
     if (!mounted || _liveMirror == null || _selecting ||
-        _viewport.currentState?.followingLive == false) return;
+        _viewport.currentState?.followingLive == false) { return; }
     setState(() => _liveMirror = null);
     _lastCapture = null;
   }
@@ -1372,7 +1379,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (!mounted || !_expanded || _menuDepth != 0 || !_ready ||
         _history != null || _selecting || _pollingOutput || _readingHistory ||
         _prefs.tmux.isEmpty || tab == null || tab.historyBusy ||
-        _viewport.currentState?.followingLive == false) return;
+        _viewport.currentState?.followingLive == false) { return; }
     final lastOutput = tab.lastOutputAt;
     if (lastOutput != null && DateTime.now().difference(lastOutput) < const Duration(seconds: 5)) return;
     _pollingOutput = true;
@@ -1381,7 +1388,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       if (!mounted || tab != _terminalTab.currentState || !_ready || !_expanded ||
           _history != null || _selecting || _readingHistory || _menuDepth != 0 ||
           tab.lastOutputAt != lastOutput || _viewport.currentState?.followingLive == false ||
-          captured.isEmpty || captured == _lastCapture) return;
+          captured.isEmpty || captured == _lastCapture) { return; }
       _lastCapture = captured;
       setState(() => _liveMirror = _snapshot(captured));
     } catch (_) {

@@ -59,7 +59,7 @@ class _IrohSshAppState extends State<IrohSshApp> {
     if (Platform.isAndroid) {
       _checked = true;
     } else {
-      _checked = true;
+      _checkExistingService();
     }
   }
 
