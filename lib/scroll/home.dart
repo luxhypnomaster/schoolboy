@@ -929,13 +929,15 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<T> _withClipboard<T>(Future<T> Function() operation) async {
-    if (_floating) {
-      await ScrollAndroid.acquireFocus();
-    }
     try {
+      if (widget.overlay) await ScrollAndroid.acquireFocus();
       return await operation();
     } finally {
-      if (_floating && !_editorOpen) await ScrollAndroid.focus(false);
+      if (widget.overlay && !_editorOpen) {
+        try { await ScrollAndroid.focus(false); } catch (_) {
+          ScrollDiag.event('FOCUS_RELEASE_ERROR');
+        }
+      }
     }
   }
 
@@ -1020,7 +1022,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
             keyboardType: TextInputType.multiline,
             textInputAction: TextInputAction.newline,
             onTap: () async {
-              if (_floating) await ScrollAndroid.acquireFocus();
+              if (widget.overlay) {
+                try { await ScrollAndroid.acquireFocus(); }
+                catch (_) { if (mounted) _notice('Не удалось получить фокус окна. Повторите касание.'); }
+              }
             },
             decoration: const InputDecoration(hintText: 'Поручение'),
           ),
@@ -1108,13 +1113,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (text == null) return false;
     _clipboardBusy = true;
     try {
-      await _withClipboard(() async {
-        await Clipboard.setData(ClipboardData(text: text));
-        final copy = await Clipboard.getData(Clipboard.kTextPlain);
-        if (copy?.text != text) {
-          throw const FormatException('Запись фрагмента не подтверждена.');
-        }
-      });
+      await Clipboard.setData(ClipboardData(text: text));
+      ScrollDiag.event('CLIP_WRITE');
       if (mounted) {
         _viewport.currentState?.clearSelection();
         setState(() => _fragment = index);
