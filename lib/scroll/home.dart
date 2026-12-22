@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'clipboard.dart';
+import 'overlay_message.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xterm/xterm.dart';
 
@@ -127,7 +128,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _preferences = await ScrollPreferences.load();
     if (!mounted) return;
     if (await FlutterOverlayWindow.isActive()) {
-      await FlutterOverlayWindow.shareData({'scroll': 'showExisting'});
+      await _sendOverlay({'scroll': 'showExisting'});
       await ScrollAndroid.background();
       return;
     }
@@ -168,6 +169,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
   }
 
+  // Application-level acknowledgements arrive through the overlay listener.
+  // The transport reply is not reliable in the pinned overlay plugin.
+  Future<void> _sendOverlay(Map<String, dynamic> message) async {
+    await sendOverlayMessage(() => FlutterOverlayWindow.shareData(message));
+  }
+
   Future<void> _onOverlayMessage(dynamic message) async {
     if (message is! Map) return;
     final transaction = message['transaction'];
@@ -180,14 +187,14 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _overlayOwnsPreferences = false;
       if (_preferences != null) await _prefs.save();
       _activationDone = null;
-      await FlutterOverlayWindow.shareData({'scroll': 'released', 'transaction': transaction});
+      await _sendOverlay({'scroll': 'released', 'transaction': transaction});
     } else if (!widget.overlay && message['scroll'] == 'released') {
       final waiting = _overlayReleased;
       if (transaction == _handoffId && waiting != null && !waiting.isCompleted) waiting.complete();
     } else if (widget.overlay && message['scroll'] == 'activate') {
       if (transaction is! String) return;
       if (_activationDone == transaction) {
-        await FlutterOverlayWindow.shareData({'scroll': 'activated', 'transaction': transaction});
+        await _sendOverlay({'scroll': 'activated', 'transaction': transaction});
         return;
       }
       if (_activationInFlight != null) return;
@@ -209,7 +216,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         }
       }
       _activationDone = transaction;
-      await FlutterOverlayWindow.shareData({'scroll': 'activated', 'transaction': transaction});
+      await _sendOverlay({'scroll': 'activated', 'transaction': transaction});
       } finally { _activationInFlight = null; }
     } else if (!widget.overlay && (message['scroll'] == 'scanQr' || message['scroll'] == 'bootstrapService')) {
       if (_scannerRunning) return;
@@ -234,7 +241,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       } finally {
         try { await ScrollAndroid.background(); } catch (_) {}
         _scannerRunning = false;
-        await FlutterOverlayWindow.shareData({
+        await _sendOverlay({
           'scroll': 'qrResult', 'request': request, 'value': value, 'error': error,
         });
       }
@@ -256,10 +263,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         if (file != null) {
           final value = await ScrollDraft.read(file);
           await file.delete();
-          await FlutterOverlayWindow.shareData({'scroll': 'imported', 'text': value});
+          await _sendOverlay({'scroll': 'imported', 'text': value});
         }
       } catch (error) {
-        await FlutterOverlayWindow.shareData({'scroll': 'fileError', 'error': error.toString()});
+        await _sendOverlay({'scroll': 'fileError', 'error': error.toString()});
       }
       finally { _fileOperation = false; }
     } else if (widget.overlay && message['scroll'] == 'imported') {
@@ -272,9 +279,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         final share = message['share'] == true;
         await ScrollAndroid.exportFile(file, share: share);
         if (!share) await file.delete();
-        await FlutterOverlayWindow.shareData({'scroll': 'exported'});
+        await _sendOverlay({'scroll': 'exported'});
       } catch (error) {
-        await FlutterOverlayWindow.shareData({'scroll': 'fileError', 'error': error.toString()});
+        await _sendOverlay({'scroll': 'fileError', 'error': error.toString()});
       }
       finally { _fileOperation = false; }
     } else if (widget.overlay && message['scroll'] == 'exported') {
@@ -452,10 +459,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _handoffId = DateTime.now().microsecondsSinceEpoch.toString();
       final activation = {'scroll': 'activate', 'transaction': _handoffId};
       final retry = Timer.periodic(const Duration(milliseconds: 500), (_) {
-        if (!waiting.isCompleted) unawaited(FlutterOverlayWindow.shareData(activation));
+        if (!waiting.isCompleted) unawaited(_sendOverlay(activation));
       });
       try {
-        unawaited(FlutterOverlayWindow.shareData(activation));
+        unawaited(_sendOverlay(activation));
         try {
           await waiting.future.timeout(const Duration(seconds: 12));
         } on TimeoutException {
@@ -489,7 +496,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       final waiting = _overlayReleased = Completer<void>();
       try {
         _handoffId = DateTime.now().microsecondsSinceEpoch.toString();
-        unawaited(FlutterOverlayWindow.shareData({'scroll': 'release', 'transaction': _handoffId}));
+        unawaited(_sendOverlay({'scroll': 'release', 'transaction': _handoffId}));
         await waiting.future.timeout(const Duration(seconds: 3));
       } on TimeoutException {
         _notice('Overlay не подтвердил освобождение терминала.');
@@ -560,7 +567,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     final request = _qrRequest = DateTime.now().microsecondsSinceEpoch.toString();
     try {
       await ScrollAndroid.focus(false);
-      await FlutterOverlayWindow.shareData({'scroll': operation, 'request': request});
+      await _sendOverlay({'scroll': operation, 'request': request});
       return await waiting.future.timeout(const Duration(minutes: 3));
     } finally {
       _qrWaiting = null;
@@ -977,7 +984,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<void> _import() async {
     if (widget.overlay) {
-      await FlutterOverlayWindow.shareData({'scroll': 'import'});
+      await _sendOverlay({'scroll': 'import'});
       return;
     }
     try {
@@ -1175,7 +1182,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       );
       await report.write(file);
       if (widget.overlay) {
-        await FlutterOverlayWindow.shareData({'scroll': 'export', 'path': file.path, 'share': share});
+        await _sendOverlay({'scroll': 'export', 'path': file.path, 'share': share});
       } else {
         await ScrollAndroid.exportFile(file, share: share);
         if (!share) await file.delete();
