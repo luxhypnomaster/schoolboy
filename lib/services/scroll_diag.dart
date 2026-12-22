@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
@@ -9,13 +11,20 @@ class ScrollDiag {
   static const _channel = MethodChannel('schoolboy/diag');
   static void event(String name, [int? size]) {
     if (!enabled || !Platform.isAndroid) return;
-    unawaited(_send(name, size));
+    unawaited(_send(name, size, true));
   }
-  static Future<void> _send(String name, int? size) async {
+  static void received(String name, int? size) {
+    if (enabled && Platform.isAndroid) unawaited(_send(name, size, false));
+  }
+  static Future<void> _send(String name, int? size, bool relay) async {
     try {
       await _channel.invokeMethod<void>('record', {'event': name, 'size': size});
     } catch (_) {
-      // The overlay engine may not expose the native channel.
+      if (relay) {
+        try {
+          FlutterForegroundTask.sendDataToTask(jsonEncode({'type': 'scroll_diag', 'event': name, 'size': size}));
+        } catch (_) {}
+      }
       debugPrint('SKL-DIAG $name bytes=${size ?? -1}');
     }
   }
