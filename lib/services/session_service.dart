@@ -124,7 +124,7 @@ class SshSessionService extends TaskHandler {
         if (session == null) {
           _sendToUi(HistoryChunkEvent(command.sessionId, command.request, done: true, error: true).encode());
         } else {
-          session.sendHistory(command.request, recent: command.recent);
+          session.sendHistory(command.request, recent: command.recent, answer: command.answer);
         }
       case AttachCommand():
         _handleAttach(command);

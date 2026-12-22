@@ -52,3 +52,7 @@ PASS относится только к пройденному сценарию.
 - Модульные проверки — `flutter test test/scroll_text_test.dart test/known_hosts_test.dart test/ssh_authentication_test.dart test/shell_ready_test.dart test/session_disconnect_test.dart`.
 - Стенд сетевого взаимодействия — `cargo build --locked --manifest-path rust/Cargo.toml --example scroll_compat`, затем `python scripts/test-iroh-compat.py <оригинальный-linux-asset> rust/target/debug/examples/scroll_compat`. Стенд использует точную клиентскую библиотеку из Cargo.lock, SSH-клиент из pubspec.lock, временные ключи и настоящий Linux-сервер 0.2.12. Телефон, Pi и туннель VPN владельца в стенде не участвуют.
 - Первая локальная попытка со стендовым relay подключилась к relay, но завершилась перед SSH из-за блокировки PKARR/DNS-discovery среды Cloud. Стенд GitHub Actions со штатным discovery завершился успешно.
+
+## SCROLL-ANSWER-01 (кандидат 0.1.17)
+
+[Спецификация и A01–A09](scroll-answer-01.md). Отдельно проверить последний ответ, живой PTY и ручной снимок tmux, отсутствие старого ответа при новом запросе/смене профиля, а также регрессии FIX-001 и FIX-012. Выпуск заблокирован до итогов полевой приёмки 0.1.16 и решения владельца.

@@ -16,6 +16,7 @@ import 'package:iroh_ssh_app/services/fs/sftp_fs.dart';
 import 'package:iroh_ssh_app/services/fs/upload_naming.dart';
 import 'package:iroh_ssh_app/services/media_store.dart';
 import 'package:iroh_ssh_app/services/session_messages.dart';
+import 'package:iroh_ssh_app/scroll/answer.dart';
 import 'package:iroh_ssh_app/services/ssh_authentication.dart';
 import 'package:iroh_ssh_app/services/terminal_replay_buffer.dart';
 import 'package:iroh_ssh_app/services/transfer_notification.dart';
@@ -822,7 +823,7 @@ class BackgroundSession {
 
   /// A separate read-only SSH channel captures logical lines from the active
   /// tmux pane without entering copy-mode or writing to either terminal.
-  Future<void> sendHistory(int request, {bool recent = false}) async {
+  Future<void> sendHistory(int request, {bool recent = false, bool answer = false}) async {
     void send({String data = '', bool done = false, bool error = false}) {
       if (uiAttached) {
         onSendToUi?.call(HistoryChunkEvent(
@@ -842,6 +843,7 @@ class BackgroundSession {
     SSHSession? capture;
     try {
       capture = await client.execute(
+        answer ? scrollAnswerCommand(target) :
         "tmux capture-pane -p -e -J -S -${recent ? 200 : 10000} -t '=$target:'",
       ).timeout(const Duration(seconds: 5));
       var total = 0;

@@ -97,7 +97,7 @@ class TerminalTabState extends State<TerminalTab>
   StringBuffer _ipcAuthBuffer = StringBuffer();
   bool _ipcAuthEcho = true;
   bool _replayReceived = false;
-  int _historyRequest = 0;
+  int _historyRequest = DateTime.now().microsecondsSinceEpoch;
   Completer<String>? _historyWaiting;
   BytesBuilder? _historyBytes;
 
@@ -178,7 +178,7 @@ class TerminalTabState extends State<TerminalTab>
     }
   }
 
-  Future<String> captureHistory({bool recent = false}) async {
+  Future<String> captureHistory({bool recent = false, bool answer = false}) async {
     if (!_isAndroid || !ownsShell || _historyWaiting != null) {
       throw StateError('История tmux недоступна.');
     }
@@ -186,7 +186,7 @@ class TerminalTabState extends State<TerminalTab>
     _historyWaiting = result;
     _historyBytes = BytesBuilder(copy: false);
     _sendOwned(HistoryCommand(
-      widget.session.sessionId, ++_historyRequest, recent: recent,
+      widget.session.sessionId, ++_historyRequest, recent: recent, answer: answer,
     ));
     try {
       return await result.future.timeout(const Duration(seconds: 20));
@@ -397,7 +397,7 @@ class TerminalTabState extends State<TerminalTab>
           if (event.data.isNotEmpty) bytes.add(base64Decode(event.data));
           if (event.done) {
             if (event.error) {
-              _historyWaiting!.completeError(StateError('Ошибка чтения истории tmux.'));
+              _historyWaiting!.completeError(StateError('Ошибка чтения удалённого источника.'));
             } else {
               _historyWaiting!.complete(utf8.decode(bytes.takeBytes(), allowMalformed: true));
             }

@@ -24,6 +24,7 @@ import 'android_bridge.dart';
 import 'ansi_palette.dart';
 import 'edge_handle.dart';
 import 'history.dart';
+import 'answer.dart';
 import 'preferences.dart';
 import 'terminal_view.dart';
 import 'text_buffer.dart';
@@ -43,12 +44,13 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   final _viewport = GlobalKey<ScrollTerminalState>();
   var _terminalTab = GlobalKey<TerminalTabState>();
   Terminal? _history;
-  Terminal? _liveMirror;
-  String? _lastCapture;
-  Timer? _outputPoll;
   bool _sendingDraft = false;
-  bool _pollingOutput = false;
   bool _readingHistory = false;
+  int _historyGeneration = 0;
+  bool _answerOpen = false;
+  bool _readingAnswer = false;
+  ScrollAnswer? _answer;
+  int _answerGeneration = 0;
   bool _zooming = false;
   final _draft = TextEditingController();
   final _draftStore = ScrollDraftStore();
@@ -414,7 +416,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _retry?.cancel();
     _stable?.cancel();
     _resizeTimer?.cancel();
-    _outputPoll?.cancel();
     _draft.removeListener(_persistDraft);
     _draftFocus.dispose();
     _draft.dispose();
@@ -562,7 +563,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _gesturing = false;
     });
     await _resize();
-    if (expanded) unawaited(_pollCurrentOutput());
   }
 
   Future<String?> _scanInActivity() => _activityOperation('scanQr');
@@ -708,9 +708,13 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
     setState(() {
       _session = session;
+      _historyGeneration++;
+      _readingHistory = false;
       _history = null;
-      _liveMirror = null;
-      _lastCapture = null;
+      _answerGeneration++;
+      _answerOpen = false;
+      _readingAnswer = false;
+      _answer = null;
       _ready = false;
       _connecting = true;
       _selecting = false;
@@ -742,7 +746,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     });
     _save();
     ScrollDiag.event('HOME_READY_STATE');
-    _outputPoll ??= Timer.periodic(const Duration(seconds: 5), (_) => unawaited(_pollCurrentOutput()));
     _stable?.cancel();
     _stable = Timer(const Duration(seconds: 30), () => _retries = 0);
     final list = await ConnectionStorage.instance.list();
@@ -764,6 +767,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     setState(() {
       _ready = false;
       _connecting = false;
+      _historyGeneration++; _readingHistory = false;
+      _answerGeneration++;
+      if (_answerOpen) { _report = null; _fragments = null; }
+      _readingAnswer = false;
+      _answer = const ScrollAnswer('unavailable');
     });
     _stable?.cancel();
     _notice(reason);
@@ -806,6 +814,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         _connecting = false;
         _retry = null;
         _prefs.disconnected = true;
+        _historyGeneration++; _readingHistory = false;
+        _answerGeneration++;
+        if (_answerOpen) { _report = null; _fragments = null; }
+        _readingAnswer = false;
+        _answer = const ScrollAnswer('unavailable');
       });
       _save();
     } else {
@@ -1103,6 +1116,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _notice('Отметьте оба конца диапазона или выберите «До конца».');
       return;
     }
+    await _prepareReport(text);
+  }
+
+  Future<void> _prepareReport(String text) async {
     final report = ScrollReport(text);
     final fragments = report.fragments(_prefs.clipBytes);
     setState(() {
@@ -1246,6 +1263,15 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           () => setState(() => _fragments = null),
         ),
       ];
+    } else if (_answerOpen) {
+      final text = _answer?.text;
+      buttons = [
+        _control('Копировать ответ', text == null ? null : () => _prepareReport(text)),
+        _control('TXT', text == null ? null : () async {
+          setState(() => _report = ScrollReport(text));
+          await _reportMenu();
+        }),
+      ];
     } else {
       buttons = [
         _control('Копировать', _reportMenu),
@@ -1305,34 +1331,36 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   );
 
   Future<void> _openHistory() async {
-    if (_readingHistory || !_ready) return;
+    if (_readingHistory || _answerOpen || !_ready) return;
     final tab = _terminalTab.currentState;
     if (tab == null) return;
+    final generation = ++_historyGeneration;
     setState(() => _readingHistory = true);
+    bool current() => mounted && generation == _historyGeneration &&
+        _ready && !_answerOpen && tab == _terminalTab.currentState;
     try {
-      // Do not race a watchdog capture on the same SSH channel.
+      // Do not race a pending read on the same SSH channel.
       for (var i = 0; tab.historyBusy && i < 80; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
-        if (!mounted || tab != _terminalTab.currentState) return;
+        if (!current()) return;
       }
       final text = await tab.captureHistory();
-      if (!mounted || _terminalTab.currentState != tab) return;
+      if (!current()) return;
       final history = _snapshot(text);
       _viewport.currentState?.clearSelection();
       setState(() {
         _history = history;
-        _liveMirror = null;
         _readingHistory = false;
       });
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _viewport.currentState?.toLive(),
       );
     } catch (_) {
-      if (!mounted) return;
+      if (!current()) return;
       setState(() => _readingHistory = false);
       _notice('Не удалось получить историю tmux. Текущий вывод сохранён.');
     } finally {
-      if (mounted && _readingHistory) setState(() => _readingHistory = false);
+      if (current() && _readingHistory) setState(() => _readingHistory = false);
     }
   }
 
@@ -1344,49 +1372,86 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     return snapshot;
   }
 
-  void _onScrollOutput() {
-    // The SSH stream is the primary live view; a recent tmux capture is
-    // only a watchdog fallback for output that didn't arrive via the stream.
-    if (!mounted || _liveMirror == null || _selecting ||
-        _viewport.currentState?.followingLive == false) return;
-    setState(() => _liveMirror = null);
-    _lastCapture = null;
-  }
-
-  Future<void> _pollCurrentOutput() async {
-    final tab = _terminalTab.currentState;
-    if (!mounted || !_expanded || _menuDepth != 0 || !_ready ||
-        _history != null || _selecting || _pollingOutput || _readingHistory ||
-        _prefs.tmux.isEmpty || tab == null || tab.historyBusy ||
-        _viewport.currentState?.followingLive == false) return;
-    final lastOutput = tab.lastOutputAt;
-    if (lastOutput != null && DateTime.now().difference(lastOutput) < const Duration(seconds: 5)) return;
-    _pollingOutput = true;
-    try {
-      final captured = await tab.captureHistory(recent: true);
-      if (!mounted || tab != _terminalTab.currentState || !_ready || !_expanded ||
-          _history != null || _selecting || _readingHistory || _menuDepth != 0 ||
-          tab.lastOutputAt != lastOutput || _viewport.currentState?.followingLive == false ||
-          captured.isEmpty || captured == _lastCapture) return;
-      _lastCapture = captured;
-      setState(() => _liveMirror = _snapshot(captured));
-    } catch (_) {
-      // Preserve current live output on a failed watchdog query. Manual
-      // history still reports its own error and is never replaced by polling.
-    } finally {
-      _pollingOutput = false;
-    }
-  }
-
   void _live() {
     _viewport.currentState?.clearSelection();
-    setState(() { _history = null; _liveMirror = null; _lastCapture = null; });
+    setState(() {
+      _historyGeneration++; _readingHistory = false;
+      _answerGeneration++; _answerOpen = false; _readingAnswer = false; _answer = null;
+      _history = null;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _viewport.currentState?.toLive();
-      unawaited(_pollCurrentOutput());
     });
     WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _openAnswer() async {
+    if (_readingAnswer || !_ready || _readingHistory || _sendingDraft) return;
+    if (_fragments != null) {
+      _notice('Сначала завершите копирование фрагментов или отмените его.');
+      return;
+    }
+    final tab = _terminalTab.currentState;
+    if (tab == null) return;
+    final generation = ++_answerGeneration;
+    _viewport.currentState?.clearSelection();
+    setState(() {
+      if (_answerOpen) _report = null;
+      _answerOpen = true;
+      _readingAnswer = true;
+      _answer = null; // Never keep previous success under a fresh request.
+    });
+    bool current() => mounted && generation == _answerGeneration &&
+        _answerOpen && _ready && tab == _terminalTab.currentState;
+    try {
+      // A previous history read may be finishing; wait, never race it.
+      for (var i = 0; tab.historyBusy && i < 80; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!current()) return;
+      }
+      final data = await tab.captureHistory(answer: true);
+      if (!current()) return;
+      final answer = ScrollAnswer.decode(data);
+      setState(() => _answer = answer);
+    } catch (_) {
+      if (current()) setState(() => _answer = const ScrollAnswer('unavailable'));
+    } finally {
+      if (current()) setState(() => _readingAnswer = false);
+    }
+  }
+
+  Widget _answerPanel() {
+    final answer = _answer;
+    final stamp = DateTime.tryParse(answer?.answeredAt ?? '')?.toLocal();
+    return ColoredBox(
+      color: const Color(0xff101817),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            Expanded(child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Text(_readingAnswer ? 'Получение ответа…' :
+                (answer?.label ?? 'Ответ недоступен.'),
+                style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            )),
+            _icon(Icons.refresh, 'Обновить ответ', () => unawaited(_openAnswer())),
+          ]),
+          if (stamp != null) Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text('Снимок ответа · время: ${stamp.toString().split('.').first}',
+                style: const TextStyle(fontSize: 10, color: Colors.white54)),
+          ),
+          Expanded(child: SingleChildScrollView(
+            key: ValueKey(_answerGeneration),
+            padding: const EdgeInsets.all(8),
+            child: SelectableText(answer?.text ?? '',
+              style: TextStyle(fontSize: _prefs.fontSize, color: Colors.white)),
+          )),
+        ],
+      ),
+    );
   }
 
   Widget _chrome(Terminal? terminal) {
@@ -1436,8 +1501,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                           ),
                           Expanded(
                             child: Text(
-                              _history == null
-                                  ? (_liveMirror != null ? 'Школьник · $_status · tmux' : 'Школьник · $_status')
+                              _answerOpen ? 'Школьник · Последний ответ' : _history == null
+                                  ? 'Школьник · $_status'
                                   : 'Школьник · История tmux',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1466,7 +1531,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                 if (terminal != null)
                                   ScrollTerminal(
                                     key: _viewport,
-                                    terminal: _history ?? _liveMirror ?? terminal,
+                                    terminal: _history ?? terminal,
                                     resize:
                                         !hidePanel && _menuDepth == 0 && !_gesturing && !_zooming,
                                     fontSize: _prefs.fontSize,
@@ -1495,6 +1560,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                       child: const Text('Подключения'),
                                     ),
                                   ),
+                                if (_answerOpen) Positioned.fill(child: _answerPanel()),
                                 if (_noticeText != null)
                                   Align(
                                     alignment: Alignment.topCenter,
@@ -1536,11 +1602,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                       ),
                     ),
                     if (terminal != null) SizedBox(height: 20, child: Row(children: [
-                      if (_ready && _history == null) _icon(_readingHistory ? Icons.hourglass_empty : Icons.history, 'История tmux', _openHistory),
+                      if (_ready && !_answerOpen && _history == null) _icon(_readingHistory ? Icons.hourglass_empty : Icons.history, 'История tmux', _openHistory),
                       const Spacer(),
-                      _icon(Icons.vertical_align_bottom, 'Вернуться к текущему выводу', _live),
+                      if (_ready) _control('Последний ответ', _readingAnswer ? null : _openAnswer),
+                      _icon(Icons.vertical_align_bottom, 'Терминал · к концу вывода', _live),
                     ])),
-                    if (_editorOpen) _draftPanel(),
+                    if (_editorOpen && !_answerOpen) _draftPanel(),
                     _toolbar(terminal),
                     if (_floating)
                       GestureDetector(
@@ -1598,7 +1665,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               onDisconnected: () {},
               scrollBuilder: (_, terminal, _) => _chrome(terminal),
               onShellReady: () => _onReady(session),
-              onScrollOutput: _onScrollOutput,
               onConnectionClosed: (reason) => _onClosed(session, reason),
               onConnectionError: (reason) =>
                   _onClosed(session, reason, error: true),
