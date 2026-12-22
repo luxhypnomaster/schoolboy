@@ -1,5 +1,6 @@
 import 'package:iroh_ssh_app/services/scroll_diag.dart';
 import 'dart:io';
+import 'dart:async';
 import 'dart:ui' as ui;
 import 'dart:math' as math;
 
@@ -10,6 +11,32 @@ import 'edge_handle.dart';
 
 class ScrollAndroid {
   static const _channel = MethodChannel('schoolboy/scroll');
+  static const _focusChannel = MethodChannel('schoolboy/overlay_focus');
+  static Completer<void>? _focusPending;
+  static void listenFocus(void Function() outside) {
+    _focusChannel.setMethodCallHandler((call) async {
+      if (call.method == 'focusChanged') {
+        final gained = call.arguments == true;
+        ScrollDiag.event(gained ? 'FOCUS_GAINED' : 'FOCUS_LOST');
+        if (gained && _focusPending?.isCompleted == false) _focusPending!.complete();
+      } else if (call.method == 'outside') {
+        outside();
+      }
+    });
+  }
+
+  static Future<void> acquireFocus() async {
+    if (await _focusChannel.invokeMethod<bool>('hasFocus') == true) return;
+    final pending = Completer<void>();
+    _focusPending = pending;
+    try {
+      await focus(true);
+      if (await _focusChannel.invokeMethod<bool>('hasFocus') == true && !pending.isCompleted) pending.complete();
+      await pending.future;
+    } finally {
+      if (identical(_focusPending, pending)) _focusPending = null;
+    }
+  }
 
   static Future<bool> canFloat() => FlutterOverlayWindow.isPermissionGranted();
 
@@ -75,6 +102,9 @@ class ScrollAndroid {
   }
 
   static Future<void> focus(bool focused) async {
+    if (!focused && _focusPending?.isCompleted == false) {
+      _focusPending!.completeError(PlatformException(code: 'focus_cancelled'));
+    }
     final updated = await FlutterOverlayWindow.updateFlag(
       focused ? OverlayFlag.focusPointer : OverlayFlag.defaultFlag,
     );
