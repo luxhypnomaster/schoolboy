@@ -2,7 +2,7 @@ name: Build Scroll APK
 
 on:
   push:
-    branches: [prep/scroll-ui-feedback, main]
+    branches: [prep/scroll-ui-feedback, main, fix/scroll-clipboard-01-r1]
     paths:
       - '**'
   workflow_dispatch:
@@ -81,8 +81,8 @@ jobs:
         env:
           SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
           SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
-          VERSION_CODE: ${{ inputs.version_code || 17 }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref == 'refs/heads/fix/scroll-clipboard-01-r1' && '0.1.17' || '0.1.15') }}
+          VERSION_CODE: ${{ inputs.version_code || (github.ref == 'refs/heads/fix/scroll-clipboard-01-r1' && 19 || 17) }}
         run: |
           umask 077
           export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
@@ -109,11 +109,11 @@ jobs:
 
   publish:
     if: >-
-      always() && !inputs.baseline && !inputs.update_only && github.ref == 'refs/heads/main'
-      && (inputs.publish || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-scroll-0.1.15]')))
+      always() && !inputs.baseline && !inputs.update_only && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/scroll-clipboard-01-r1')
+      && (inputs.publish || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[publish-scroll-0.1.15]') || (github.ref == 'refs/heads/fix/scroll-clipboard-01-r1' && contains(github.event.head_commit.message, '[publish-scroll-0.1.17]')))))
       && (inputs.publish_run != '' || (needs.build.result == 'success' &&
-           ((inputs.r2 && needs.linux-kit.result == 'success') || (!inputs.r2 && needs.compatibility.result == 'success'))))
-    needs: [build, compatibility, linux-kit]
+           ((inputs.r2 && needs.linux-kit.result == 'success') || (!inputs.r2 && needs.compatibility.result == 'success' && (github.ref != 'refs/heads/fix/scroll-clipboard-01-r1' || needs.android-update.result == 'success')))))
+    needs: [build, compatibility, linux-kit, android-update]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -160,8 +160,8 @@ jobs:
         env:
           R2: ${{ inputs.r2 }}
           GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
-          VERSION_CODE: ${{ inputs.version_code || 17 }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref == 'refs/heads/fix/scroll-clipboard-01-r1' && '0.1.17' || '0.1.15') }}
+          VERSION_CODE: ${{ inputs.version_code || (github.ref == 'refs/heads/fix/scroll-clipboard-01-r1' && 19 || 17) }}
         run: |
           tag="scroll-v$VERSION_NAME"
           source_commit=$(cat release/source-commit.txt)
@@ -225,7 +225,7 @@ jobs:
             "$RUNNER_TEMP/iroh-ssh.linux" rust/target/debug/examples/scroll_compat
 
   android-update:
-    if: (inputs.update_only || (inputs.publish && !inputs.r2)) && !inputs.baseline && inputs.publish_run == ''
+    if: (inputs.update_only || (inputs.publish && !inputs.r2) || (github.event_name == 'push' && github.ref == 'refs/heads/fix/scroll-clipboard-01-r1' && contains(github.event.head_commit.message, '[publish-scroll-0.1.17]'))) && !inputs.baseline && inputs.publish_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -250,8 +250,8 @@ jobs:
           SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
           SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
           SCROLL_TARGET_PLATFORM: android-x64
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
-          VERSION_CODE: ${{ inputs.version_code || 17 }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref == 'refs/heads/fix/scroll-clipboard-01-r1' && '0.1.17' || '0.1.15') }}
+          VERSION_CODE: ${{ inputs.version_code || (github.ref == 'refs/heads/fix/scroll-clipboard-01-r1' && 19 || 17) }}
         run: |
           umask 077
           export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
@@ -303,7 +303,7 @@ jobs:
           bash -n linux/schoolboy/schoolboy linux/schoolboy/install.sh
       - name: Package the Xubuntu kit
         env:
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref == 'refs/heads/fix/scroll-clipboard-01-r1' && '0.1.17' || '0.1.15') }}
         run: |
           [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           stage="$RUNNER_TEMP/schoolboy-linux"
