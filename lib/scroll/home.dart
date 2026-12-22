@@ -119,7 +119,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _launchOverlay() async {
     if (_launchInProgress) return;
     _launchInProgress = true;
+    var claimed = false;
     try {
+    claimed = await ScrollAndroid.claimLaunch();
+    if (!claimed) return;
     _preferences = await ScrollPreferences.load();
     if (!mounted) return;
     if (await FlutterOverlayWindow.isActive()) {
@@ -134,7 +137,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     } catch (error) {
       if (mounted) _notice('Не удалось запустить SSH-сервис: $error');
     }
-    } finally { _launchInProgress = false; }
+    } finally {
+      try { if (claimed) await ScrollAndroid.releaseLaunch(); }
+      finally { _launchInProgress = false; }
+    }
   }
 
   Future<void> _openMenuWindow() async {

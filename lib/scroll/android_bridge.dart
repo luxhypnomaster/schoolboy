@@ -11,6 +11,10 @@ import 'edge_handle.dart';
 class ScrollAndroid {
   static const _channel = MethodChannel('schoolboy/scroll');
 
+  static Future<bool> claimLaunch() async => await _channel.invokeMethod<bool>('claimLaunch') == true;
+
+  static Future<void> releaseLaunch() async { await _channel.invokeMethod<bool>('releaseLaunch'); }
+
   static Future<bool> canFloat() => FlutterOverlayWindow.isPermissionGranted();
 
   static Future<bool> requestFloat() async =>

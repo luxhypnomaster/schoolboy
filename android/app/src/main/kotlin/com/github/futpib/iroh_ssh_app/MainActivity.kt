@@ -17,6 +17,7 @@ class MainActivity : FlutterFragmentActivity() {
         private var lifecycleListenerRegistered = false
     }
     private var resumed = false
+    private var launchClaimed = false
     private var pendingFileAction: (() -> Unit)? = null
     private fun withVisibleActivity(result: MethodChannel.Result, action: () -> Unit) {
         if (resumed) { action(); return }
@@ -74,6 +75,13 @@ class MainActivity : FlutterFragmentActivity() {
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "claimLaunch" -> {
+                        if (launchClaimed) result.success(false) else {
+                            launchClaimed = true
+                            result.success(true)
+                        }
+                    }
+                    "releaseLaunch" -> { launchClaimed = false; result.success(true) }
                     "import" -> withVisibleActivity(result) { checkNotNull(scrollFiles).importFile(result) }
                     "export" -> withVisibleActivity(result) { checkNotNull(scrollFiles).exportFile(
                         checkNotNull(call.argument<String>("path")),
