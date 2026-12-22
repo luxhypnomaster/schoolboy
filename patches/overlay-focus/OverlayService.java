@@ -150,7 +150,16 @@ public class OverlayService extends Service implements View.OnTouchListener {
         FlutterEngine engine = FlutterEngineCache.getInstance().get(OverlayConstants.CACHED_TAG);
         assert engine != null;
         engine.getLifecycleChannel().appIsResumed();
-        flutterView = new FlutterView(getApplicationContext(), new FlutterTextureView(getApplicationContext()));
+        flutterView = new FlutterView(getApplicationContext(), new FlutterTextureView(getApplicationContext())) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent event) {
+                if (event.getActionMasked() == MotionEvent.ACTION_OUTSIDE) {
+                    new MethodChannel(engine.getDartExecutor(), "schoolboy/overlay_focus").invokeMethod("outside", null);
+                    return true;
+                }
+                return super.dispatchTouchEvent(event);
+            }
+        };
         flutterView.attachToFlutterEngine(FlutterEngineCache.getInstance().get(OverlayConstants.CACHED_TAG));
         flutterView.setFitsSystemWindows(true);
         flutterView.setFocusable(true);
