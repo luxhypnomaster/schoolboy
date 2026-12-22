@@ -964,98 +964,51 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _editDraft([Terminal? terminal]) async {
-    if (_editorOpen || !mounted) return;
-    _editorOpen = true;
-    await _openMenuWindow();
+    if (!mounted || _editorOpen) return;
+    if (!_expanded) await _setExpanded(true);
     if (!mounted) return;
-    String? sendError;
-    try {
-    final submitted = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => StatefulBuilder(builder: (context, update) => PopScope(
-        canPop: !_sendingDraft,
-        child: AlertDialog(
-        title: const Text('Поручение'),
-        scrollable: true,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        content: SizedBox(
-          width: 580,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: _draft,
-                readOnly: _sendingDraft,
-                maxLines: 4,
-                minLines: 2,
-                keyboardType: TextInputType.multiline,
-                textInputAction: TextInputAction.newline,
-                decoration: const InputDecoration(
-                  hintText: 'Введите текст или добавьте фрагменты',
-                ),
-              ),
-              if (sendError != null) Text(sendError!, style: const TextStyle(color: scrollYellow)),
-              ListenableBuilder(
-                listenable: _draft,
-                builder: (_, _) => Text('${_draft.text.runes.length} симв.'),
-              ),
-              Wrap(
-                children: [
-                  TextButton(
-                    onPressed: _sendingDraft ? null : () => _paste(terminal),
-                    child: const Text('Добавить из буфера'),
-                  ),
-                  TextButton(
-                    onPressed: _sendingDraft ? null : _import,
-                    child: const Text('Импорт TXT/MD'),
-                  ),
-                  TextButton(
-                    onPressed: _sendingDraft ? null : _draft.clear,
-                    child: const Text('Очистить'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: _sendingDraft ? null : () => Navigator.pop(context, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: _sendingDraft ? null : () async {
-              final target = terminal ?? _liveTerminal;
-              if (_draft.text.isEmpty) { Navigator.pop(context, true); return; }
-              if (target == null || !_ready) {
-                update(() => sendError = 'Школьник не подключён.');
-                return;
-              }
-              sendError = null;
-              final pending = _sendDraft(target);
-              update(() {});
-              final accepted = await pending;
-              if (!context.mounted) return;
-              update(() {});
-              if (accepted) {
-                Navigator.pop(context, true);
-              } else {
-                update(() => sendError = _noticeText ?? 'Передача не подтверждена.');
-              }
-            },
-            child: Text(_sendingDraft ? 'Передача…' : 'Готово'),
-          ),
-        ],
-      ))),
-    );
-    if (submitted != true) _draft.clear();
-    } finally {
-      // Failed receipts keep the dialog and its draft intact.
-      _editorOpen = false;
-      await _closeMenuWindow();
-    }
+    setState(() => _editorOpen = true);
   }
+
+  Widget _draftPanel() => Flexible(
+    child: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _draft,
+            readOnly: _sendingDraft,
+            minLines: 2,
+            maxLines: 4,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            onTap: () async {
+              if (_floating) await ScrollAndroid.focus(true);
+            },
+            decoration: const InputDecoration(hintText: 'Поручение'),
+          ),
+          Wrap(children: [
+            TextButton(onPressed: _sendingDraft ? null : () => _paste(), child: const Text('Вставить')),
+            TextButton(onPressed: _sendingDraft ? null : _import, child: const Text('TXT/MD')),
+            TextButton(onPressed: _sendingDraft ? null : _draft.clear, child: const Text('Очистить')),
+            TextButton(onPressed: () async {
+              FocusScope.of(context).unfocus();
+              setState(() => _editorOpen = false);
+              if (_floating) await ScrollAndroid.focus(false);
+            }, child: const Text('Закрыть')),
+            FilledButton(onPressed: _sendingDraft || !_ready ? null : () async {
+              final target = _liveTerminal;
+              if (target == null) return;
+              final pending = _sendDraft(target);
+              setState(() {});
+              await pending;
+              if (mounted) setState(() {});
+            }, child: Text(_sendingDraft ? 'Передача…' : 'Отправить')),
+          ]),
+        ],
+      ),
+    ),
+  );
 
   Future<bool> _sendDraft(Terminal terminal) async {
     final tab = _terminalTab.currentState;
@@ -1542,6 +1495,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                       const Spacer(),
                       _icon(Icons.vertical_align_bottom, 'Вернуться к текущему выводу', _live),
                     ])),
+                    if (_editorOpen) _draftPanel(),
                     _toolbar(terminal),
                     if (_floating)
                       GestureDetector(
