@@ -26,13 +26,25 @@ class ScrollAndroid {
   }
 
   static Future<void> acquireFocus() async {
-    if (await _focusChannel.invokeMethod<bool>('hasFocus') == true) return;
+    final existing = _focusPending;
+    if (existing != null) return existing.future;
     final pending = Completer<void>();
     _focusPending = pending;
+    // Attach an error handler before any platform await.
+    unawaited(pending.future.catchError((Object _) {}));
+    ScrollDiag.event('FOCUS_REQUEST');
     try {
-      await focus(true);
+      if (await _focusChannel.invokeMethod<bool>('hasFocus') != true) {
+        if (pending.isCompleted) return await pending.future;
+        await focus(true);
+      }
       if (await _focusChannel.invokeMethod<bool>('hasFocus') == true && !pending.isCompleted) pending.complete();
-      await pending.future;
+      await pending.future.timeout(const Duration(seconds: 3));
+    } catch (error, stack) {
+      if (!pending.isCompleted) pending.completeError(error, stack);
+      ScrollDiag.event('FOCUS_REQUEST_ERROR');
+      try { await focus(false); } catch (_) {}
+      rethrow;
     } finally {
       if (identical(_focusPending, pending)) _focusPending = null;
     }
