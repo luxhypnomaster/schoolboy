@@ -21,6 +21,12 @@ void startCallback() {
 class SshSessionService extends TaskHandler {
   final Map<String, BackgroundSession> _sessions = {};
   int _sessionCounter = 0;
+  final _logicalSessions = <String, String>{};
+  final _pendingConnections = <String, List<ConnectCommand>>{};
+  int _connectingCount = 0;
+  bool _stopping = false;
+
+  String? _logicalKey(ConnectCommand c) => c.keysOnly ? jsonEncode([c.connectionType.name, c.kind.name, c.endpointId, c.host, c.sshPort, c.username, c.tmuxSession]) : null;
   final _uiOwners = <String, String>{};
   final _drafts = <String, _PendingDraft>{};
   final _pendingStarts = <String>{};
@@ -150,6 +156,22 @@ class SshSessionService extends TaskHandler {
   }
 
   Future<void> _handleConnect(ConnectCommand command) async {
+    if (_stopping) {
+      _sendToUi(ErrorEvent(connectRequest: command.connectRequest, message: 'Service stopping').encode());
+      return;
+    }
+    final key = _logicalKey(command);
+    if (key != null) {
+      final existing = _sessions[_logicalSessions[key]];
+      if (existing != null) {
+        _replyConnected(existing.sessionId, existing, command);
+        return;
+      }
+      final pending = _pendingConnections[key];
+      if (pending != null) { pending.add(command); return; }
+      _pendingConnections[key] = [command];
+    }
+    _connectingCount++;
     final sessionId = 'session_${_sessionCounter++}';
 
     try {
@@ -162,11 +184,12 @@ class SshSessionService extends TaskHandler {
           await _handleConnectLocalShell(sessionId, command);
       }
     } catch (e) {
-      _sendToUi(ErrorEvent(
-        sessionId: sessionId,
-        connectRequest: command.connectRequest,
-        message: e.toString(),
-      ).encode());
+      for (final request in key == null ? [command] : (_pendingConnections[key] ?? [command])) {
+        _sendToUi(ErrorEvent(sessionId: sessionId, connectRequest: request.connectRequest, message: e.toString()).encode());
+      }
+    } finally {
+      _connectingCount--;
+      if (key != null) _pendingConnections.remove(key);
     }
   }
 
@@ -248,12 +271,27 @@ class SshSessionService extends TaskHandler {
   }
 
   void _startSession(String sessionId, BackgroundSession session, ConnectCommand command) {
+    if (_stopping) { session.disconnect(); throw StateError('Service stopping'); }
+    final key = _logicalKey(command);
+    if (key != null) _logicalSessions[key] = sessionId;
     session.onSendToUi = _sendToUi;
     session.onSessionEnded = () => _removeSession(sessionId);
     session.notifications = _notifications;
     session.uiAttached = !command.keysOnly;
     _sessions[sessionId] = session;
 
+    for (final request in key == null ? [command] : (_pendingConnections[key] ?? [command])) {
+      _replyConnected(sessionId, session, request);
+    }
+    _updateNotification();
+    if (command.keysOnly) {
+      _pendingStarts.add(sessionId);
+    } else {
+      session.connect();
+    }
+  }
+
+  void _replyConnected(String sessionId, BackgroundSession session, ConnectCommand command) {
     _sendToUi(ConnectedEvent(
       sessionId: sessionId,
       displayName: command.displayName,
@@ -264,14 +302,6 @@ class SshSessionService extends TaskHandler {
       host: command.host,
       connectRequest: command.connectRequest,
     ).encode());
-
-    _updateNotification();
-
-    if (command.keysOnly) {
-      _pendingStarts.add(sessionId);
-    } else {
-      session.connect();
-    }
   }
 
   Future<void> _handleReconnect(ReconnectCommand command) async {
@@ -414,8 +444,9 @@ class SshSessionService extends TaskHandler {
     _uiOwners.remove(sessionId);
     _drafts.remove(sessionId);
     final removed = _sessions.remove(sessionId);
+    _logicalSessions.removeWhere((key, value) => value == sessionId);
     _updateNotification();
-    if (_sessions.isEmpty && removed?.keysOnly != true) {
+    if (_sessions.isEmpty && _connectingCount == 0 && removed?.keysOnly != true) {
       FlutterForegroundTask.stopService();
     } else if (_sessions.isEmpty) {
       FlutterForegroundTask.updateService(
@@ -449,6 +480,7 @@ class SshSessionService extends TaskHandler {
   }
 
   Future<void> _disconnectAllAndStop() async {
+    _stopping = true;
     for (final session in _sessions.values.toList()) {
       await session.disconnect();
     }
@@ -460,6 +492,7 @@ class SshSessionService extends TaskHandler {
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
+    _stopping = true;
     for (final session in _sessions.values.toList()) {
       await session.disconnect();
     }
