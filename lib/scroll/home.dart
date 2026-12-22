@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:path_provider/path_provider.dart';
+import 'draft_store.dart';
 import 'package:xterm/xterm.dart';
 
 import '../models/connection_type.dart';
@@ -50,6 +51,33 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   bool _readingHistory = false;
   bool _zooming = false;
   final _draft = TextEditingController();
+  final _draftStore = ScrollDraftStore();
+  String? _draftProfile;
+  bool _loadingDraft = false;
+
+  void _persistDraft() {
+    final profile = _draftProfile;
+    if (_loadingDraft || profile == null || !widget.overlay || !_overlayOwnsPreferences) return;
+    unawaited(_draftStore.save(profile, _draft.text).catchError((Object error) {
+      ScrollDiag.event('DRAFT_SAVE_ERROR');
+      if (mounted) _notice('Не удалось сохранить черновик: $error');
+    }));
+  }
+
+  Future<void> _restoreDraft(String profile) async {
+    if (!widget.overlay || _draftProfile == profile) return;
+    _loadingDraft = true;
+    try {
+      final text = await _draftStore.load(profile);
+      if (!mounted) return;
+      _draftProfile = profile;
+      _draft.text = text;
+    } catch (error) {
+      if (mounted) _notice('Не удалось восстановить черновик: $error');
+    } finally {
+      _loadingDraft = false;
+    }
+  }
   ScrollPreferences? _preferences;
   SshSessionInfo? _session;
   SavedConnection? _profile;
@@ -99,6 +127,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _draft.addListener(_persistDraft);
     WidgetsBinding.instance.addObserver(this);
     ScrollAndroid.listen(_onAndroid);
     _overlayMessages = FlutterOverlayWindow.overlayListener.listen(_onOverlayMessage);
@@ -298,6 +327,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     try {
       final preferences = await ScrollPreferences.load();
       final profiles = await ConnectionStorage.instance.list();
+      await _restoreDraft(preferences.target ?? '');
       if (!mounted) return;
       final profile = profiles
           .where((item) => item.target == preferences.target)
@@ -373,6 +403,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _stable?.cancel();
     _resizeTimer?.cancel();
     _outputPoll?.cancel();
+    _draft.removeListener(_persistDraft);
     _draft.dispose();
     ScrollAndroid.listen((_) async => null);
     super.dispose();
@@ -589,6 +620,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         } else {
           _profile = null;
         }
+        await _restoreDraft(result.displayName);
+        if (!mounted) return;
         _accept(result, switchProfile: true);
         return;
       }
@@ -655,7 +688,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (switchProfile) {
       _viewport.currentState?.clearSelection();
       if (old != null || _prefs.target != null) {
-        _draft.clear();
         _report = null;
         _fragments = null;
       }
@@ -1055,7 +1087,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
     final report = ScrollReport(text);
     final fragments = report.fragments(_prefs.clipBytes);
-    _viewport.currentState?.clearSelection();
     setState(() {
       _report = report;
       _fragments = fragments;
@@ -1080,6 +1111,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         }
       });
       if (mounted) {
+        _viewport.currentState?.clearSelection();
         setState(() => _fragment = index);
         if (index + 1 == _fragments?.length) {
           _notice('Все фрагменты скопированы.');
