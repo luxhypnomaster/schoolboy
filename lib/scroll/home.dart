@@ -54,11 +54,16 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   final _draftStore = ScrollDraftStore();
   String? _draftProfile;
   bool _loadingDraft = false;
+  String? _lastDraftText;
+  final _draftFocus = FocusNode();
 
   void _persistDraft() {
     final profile = _draftProfile;
     if (_loadingDraft || profile == null || !widget.overlay || !_overlayOwnsPreferences) return;
+    if (_lastDraftText == _draft.text) return;
+    _lastDraftText = _draft.text;
     unawaited(_draftStore.save(profile, _draft.text).catchError((Object error) {
+      _lastDraftText = null;
       ScrollDiag.event('DRAFT_SAVE_ERROR');
       if (mounted) _notice('Не удалось сохранить черновик: $error');
     }));
@@ -72,6 +77,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       if (!mounted) return;
       _draftProfile = profile;
       _draft.text = text;
+      _lastDraftText = text;
     } catch (error) {
       if (mounted) _notice('Не удалось восстановить черновик: $error');
     } finally {
@@ -410,6 +416,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _resizeTimer?.cancel();
     _outputPoll?.cancel();
     _draft.removeListener(_persistDraft);
+    _draftFocus.dispose();
     _draft.dispose();
     ScrollAndroid.listen((_) async => null);
     super.dispose();
@@ -1016,6 +1023,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         children: [
           TextField(
             controller: _draft,
+            focusNode: _draftFocus,
             readOnly: _sendingDraft,
             minLines: 2,
             maxLines: 4,
@@ -1023,7 +1031,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
             textInputAction: TextInputAction.newline,
             onTap: () async {
               if (widget.overlay) {
-                try { await ScrollAndroid.acquireFocus(); }
+                try { await ScrollAndroid.acquireFocus(); if (mounted && _editorOpen) _draftFocus.requestFocus(); }
                 catch (_) { if (mounted) _notice('Не удалось получить фокус окна. Повторите касание.'); }
               }
             },
@@ -1388,7 +1396,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     return Listener(
       onPointerDown: (event) { if (!hidePanel && _menuDepth == 0 && !_selecting && _swipePointer == null) { _swipePointer = event.pointer; _swipeStart = event.position; } else { _swipeStart = null; } },
       onPointerCancel: (event) { if (_swipePointer == event.pointer) { _swipePointer = null; _swipeStart = null; } },
-      onPointerUp: (event) { if (_swipePointer != event.pointer) return; final start = _swipeStart; _swipePointer = null; _swipeStart = null; if (start == null || _selecting || _zooming || _menuDepth != 0) return; final delta = event.position - start; if (delta.dx > 36 && delta.dx > delta.dy.abs() * 2) unawaited(_setExpanded(false)); },
+      onPointerUp: (event) { if (_swipePointer != event.pointer) return; final start = _swipeStart; _swipePointer = null; _swipeStart = null; if (start == null || _selecting || _zooming || _editorOpen || _menuDepth != 0) return; final delta = event.position - start; if (delta.dx > 36 && delta.dx > delta.dy.abs() * 2) unawaited(_setExpanded(false)); },
       child: Stack(
       fit: StackFit.expand,
       children: [
