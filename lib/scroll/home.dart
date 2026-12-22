@@ -128,6 +128,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _draft.addListener(_persistDraft);
+    if (widget.overlay) ScrollAndroid.listenFocus(() {
+      FocusManager.instance.primaryFocus?.unfocus();
+      unawaited(ScrollAndroid.focus(false).catchError((Object error) {
+        ScrollDiag.event('FOCUS_RELEASE_ERROR');
+      }));
+    });
     WidgetsBinding.instance.addObserver(this);
     ScrollAndroid.listen(_onAndroid);
     _overlayMessages = FlutterOverlayWindow.overlayListener.listen(_onOverlayMessage);
@@ -924,8 +930,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<T> _withClipboard<T>(Future<T> Function() operation) async {
     if (_floating) {
-      await ScrollAndroid.focus(true);
-      await Future<void>.delayed(const Duration(milliseconds: 90));
+      await ScrollAndroid.acquireFocus();
     }
     try {
       return await operation();
@@ -1015,7 +1020,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
             keyboardType: TextInputType.multiline,
             textInputAction: TextInputAction.newline,
             onTap: () async {
-              if (_floating) await ScrollAndroid.focus(true);
+              if (_floating) await ScrollAndroid.acquireFocus();
             },
             decoration: const InputDecoration(hintText: 'Поручение'),
           ),
