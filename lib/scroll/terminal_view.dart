@@ -16,6 +16,7 @@ class ScrollTerminal extends StatefulWidget {
     required this.onSelection,
     required this.onNotice,
     this.fontSize = 13,
+    this.onOlder,
     this.onZoom,
     this.onZoomEnd,
   });
@@ -26,6 +27,7 @@ class ScrollTerminal extends StatefulWidget {
   final ValueChanged<bool> onSelection;
   final ValueChanged<String> onNotice;
   final double fontSize;
+  final VoidCallback? onOlder;
   final ValueChanged<double>? onZoom;
   final VoidCallback? onZoomEnd;
 
@@ -158,6 +160,14 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     }
   }
 
+  void showPrepended(int lines) {
+    _follow = false;
+    final render = _view.currentState?.renderTerminal;
+    if (render != null && _scroll.hasClients) {
+      _scroll.jumpTo((lines * render.lineHeight).clamp(0.0, _scroll.position.maxScrollExtent));
+    }
+  }
+
   void _scrollBy(double delta) {
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
@@ -166,6 +176,10 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     );
     _follow = (position.maxScrollExtent - next).abs() < 2;
     _scroll.jumpTo(next);
+    if (delta < 0 && next <= position.minScrollExtent && !selecting) {
+      _follow = false;
+      widget.onOlder?.call();
+    }
   }
 
   CellOffset? _position(Offset global) {

@@ -822,7 +822,7 @@ class BackgroundSession {
 
   /// A separate read-only SSH channel captures logical lines from the active
   /// tmux pane without entering copy-mode or writing to either terminal.
-  Future<void> sendHistory(int request, {bool recent = false}) async {
+  Future<void> sendHistory(int request, {bool recent = false, int? start, int? end}) async {
     void send({String data = '', bool done = false, bool error = false}) {
       if (uiAttached) {
         onSendToUi?.call(HistoryChunkEvent(
@@ -842,7 +842,7 @@ class BackgroundSession {
     SSHSession? capture;
     try {
       capture = await client.execute(
-        "tmux capture-pane -p -e -J -S -${recent ? 200 : 10000} -t '=$target:'",
+        "tmux capture-pane -p -e -J -S ${start ?? (recent ? -200 : -10000)} ${end == null ? '' : '-E $end'} -t '=$target:'",
       ).timeout(const Duration(seconds: 5));
       var total = 0;
       await for (final data in capture.stdout.timeout(const Duration(seconds: 8))) {

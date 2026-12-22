@@ -23,7 +23,7 @@ sealed class ServiceCommand {
       'disconnect' => DisconnectCommand.fromJson(json),
       'input' => InputCommand.fromJson(json),
       'resize' => ResizeCommand.fromJson(json),
-      'history' => HistoryCommand(json['sessionId'] as String, json['request'] as int, recent: json['recent'] == true),
+      'history' => HistoryCommand(json['sessionId'] as String, json['request'] as int, recent: json['recent'] == true, start: json['start'] as int?, end: json['end'] as int?),
       'attach' => AttachCommand.fromJson(json),
       'detach' => DetachCommand.fromJson(json),
       'list_sessions' => ListSessionsCommand(requestId: json['requestId'] as String?),
@@ -203,7 +203,10 @@ class ResizeCommand extends ServiceCommand {
 }
 
 class HistoryCommand extends ServiceCommand {
-  HistoryCommand(this.sessionId, this.request, {this.recent = false});
+  HistoryCommand(this.sessionId, this.request, {this.recent = false, this.start, this.end});
+
+  final int? start;
+  final int? end;
 
   final bool recent;
 
@@ -214,6 +217,8 @@ class HistoryCommand extends ServiceCommand {
   Map<String, dynamic> toJson() => {
     'type': 'history', 'sessionId': sessionId, 'request': request,
     if (recent) 'recent': true,
+    if (start != null) 'start': start,
+    if (end != null) 'end': end,
   };
 }
 
