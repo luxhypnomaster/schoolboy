@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
+import 'clipboard.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xterm/xterm.dart';
 
@@ -941,17 +942,17 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _paste([Terminal? terminal]) async {
     try {
       final value = await _withClipboard(
-        () => Clipboard.getData(Clipboard.kTextPlain),
+        ScrollClipboard.readText,
       );
       if (!mounted) return;
-      if (value?.text case final text? when text.isNotEmpty) {
+      if (value case final text? when text.isNotEmpty) {
         _appendDraft(text);
         if (!_editorOpen) await _editDraft(terminal);
       } else {
         _notice('Буфер обмена пуст или недоступен. Импортируйте TXT/MD.');
       }
-    } on PlatformException catch (error) {
-      _notice(error.message ?? 'Буфер недоступен. Импортируйте TXT/MD.');
+    } catch (_) {
+      _notice('Буфер недоступен. Импортируйте TXT/MD.');
     }
   }
 
@@ -1143,13 +1144,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (text == null) return false;
     _clipboardBusy = true;
     try {
-      await _withClipboard(() async {
-        await Clipboard.setData(ClipboardData(text: text));
-        final copy = await Clipboard.getData(Clipboard.kTextPlain);
-        if (copy?.text != text) {
-          throw const FormatException('Запись фрагмента не подтверждена.');
-        }
-      });
+      await ScrollClipboard.writeText(text);
       if (mounted) {
         setState(() => _fragment = index);
         if (index + 1 == _fragments?.length) {

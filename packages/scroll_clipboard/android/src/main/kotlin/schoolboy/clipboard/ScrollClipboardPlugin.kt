@@ -1,0 +1,45 @@
+package schoolboy.clipboard
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.MethodChannel
+
+class ScrollClipboardPlugin : FlutterPlugin {
+    private var channel: MethodChannel? = null
+
+    override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        val context = binding.applicationContext
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        channel = MethodChannel(binding.binaryMessenger, "schoolboy/clipboard").also {
+            it.setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "readText" -> {
+                            val clip = clipboard.primaryClip
+                            result.success(if (clip != null && clip.itemCount > 0)
+                                clip.getItemAt(0).text?.toString() else null)
+                        }
+                        "writeText" -> {
+                            val text = call.argument<String>("text")
+                            if (text == null) result.error("invalid_text", null, null)
+                            else {
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Scroll", text))
+                                result.success(true)
+                            }
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (e: Exception) {
+                    result.error("clipboard_unavailable", "Clipboard operation failed", null)
+                }
+            }
+        }
+    }
+
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        channel?.setMethodCallHandler(null)
+        channel = null
+    }
+}
