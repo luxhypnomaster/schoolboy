@@ -184,9 +184,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       if (_session != null) {
         await WidgetsBinding.instance.endOfFrame;
         final terminal = _terminalTab.currentState;
-        if (terminal == null) return;
+        if (terminal == null) ScrollDiag.event('ACTIVATION_TERMINAL_MISSING');
         try {
-          await terminal.ownershipConfirmed.timeout(const Duration(seconds: 3));
+          if (terminal != null) await terminal.ownershipConfirmed.timeout(const Duration(seconds: 3));
           _overlayOwnsPreferences = true;
         } on TimeoutException {
           _notice('SSH-сервис не подтвердил управление.');
@@ -433,7 +433,13 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       });
       try {
         unawaited(FlutterOverlayWindow.shareData(activation));
-        await waiting.future.timeout(const Duration(seconds: 12));
+        try {
+          await waiting.future.timeout(const Duration(seconds: 12));
+        } on TimeoutException {
+          ScrollDiag.event('ACTIVATION_ACK_TIMEOUT');
+          if (mounted) _notice('Подтверждение шторки не получено.');
+          return;
+        }
       } finally {
         retry.cancel();
       }
@@ -441,6 +447,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     } catch (error) {
       if (mounted) setState(() { _floating = false; _expanded = false; });
       FlutterForegroundTask.initCommunicationPort();
+      ScrollDiag.event('ACTIVATION_FAILURE');
       try { await ScrollAndroid.hide().timeout(const Duration(seconds: 2)); } catch (_) {}
       if (!mounted) return;
       _notice('Плавающее окно недоступно: $error');
@@ -468,6 +475,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         _overlayReleased = null;
       }
     }
+    ScrollDiag.event('WINDOW_EXPLICIT_CLOSE');
     await ScrollAndroid.hide();
     if (!widget.overlay) {
       FlutterForegroundTask.initCommunicationPort();
