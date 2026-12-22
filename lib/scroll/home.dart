@@ -916,14 +916,15 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<T> _withClipboard<T>(Future<T> Function() operation) async {
-    if (_floating) {
-      await ScrollAndroid.focus(true);
-      await Future<void>.delayed(const Duration(milliseconds: 90));
-    }
+    final temporaryFocus = _floating && _menuDepth == 0;
     try {
+      if (_floating) {
+        await ScrollAndroid.focus(true);
+        await ScrollClipboard.awaitWindowFocus();
+      }
       return await operation();
     } finally {
-      if (_floating && !_editorOpen) await ScrollAndroid.focus(false);
+      if (temporaryFocus) await ScrollAndroid.focus(false);
     }
   }
 

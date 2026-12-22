@@ -3,6 +3,8 @@ package schoolboy.clipboard
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
+import android.view.WindowInspector
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodChannel
 
@@ -16,6 +18,15 @@ class ScrollClipboardPlugin : FlutterPlugin {
             it.setMethodCallHandler { call, result ->
                 try {
                     when (call.method) {
+                        "hasWindowFocus" -> {
+                            if (Build.VERSION.SDK_INT >= 29) {
+                                result.success(WindowInspector.getGlobalWindowViews().any {
+                                    it.isAttachedToWindow && it.hasWindowFocus()
+                                })
+                            } else {
+                                result.success(true)
+                            }
+                        }
                         "readText" -> {
                             val clip = clipboard.primaryClip
                             result.success(if (clip != null && clip.itemCount > 0)
