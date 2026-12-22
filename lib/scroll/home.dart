@@ -114,10 +114,16 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
   }
 
+  bool _launchInProgress = false;
+
   Future<void> _launchOverlay() async {
+    if (_launchInProgress) return;
+    _launchInProgress = true;
+    try {
     _preferences = await ScrollPreferences.load();
     if (!mounted) return;
     if (await FlutterOverlayWindow.isActive()) {
+      await FlutterOverlayWindow.shareData({'scroll': 'showExisting'});
       await ScrollAndroid.background();
       return;
     }
@@ -128,6 +134,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     } catch (error) {
       if (mounted) _notice('Не удалось запустить SSH-сервис: $error');
     }
+    } finally { _launchInProgress = false; }
   }
 
   Future<void> _openMenuWindow() async {
@@ -157,7 +164,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _onOverlayMessage(dynamic message) async {
     if (message is! Map) return;
     final transaction = message['transaction'];
-    if (widget.overlay && message['scroll'] == 'release') {
+    if (widget.overlay && message['scroll'] == 'showExisting') {
+      if (mounted && _floating && _menuDepth == 0) await _setExpanded(true);
+    } else if (widget.overlay && message['scroll'] == 'release') {
       if (!mounted) return;
       setState(() { _session = null; _ready = false; });
       await WidgetsBinding.instance.endOfFrame;
@@ -343,7 +352,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       case 'metricsChanged':
         if (_floating) await _resize();
       case 'showScroll':
-        if (_floating) await _setExpanded(true);
+        if (!widget.overlay) await _launchOverlay();
+        else if (_floating) await _setExpanded(true);
       case 'shownActivity':
         break;
       case 'sharedFile':
@@ -1582,7 +1592,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (!widget.overlay) {
-      return Scaffold(backgroundColor: Colors.transparent, body: Center(child: TextButton(onPressed: _launchOverlay, child: const Text('Запустить Свиток'))));
+      return const Scaffold(backgroundColor: Colors.transparent, body: SizedBox.shrink());
     }
     if (_preferences == null) {
       return Scaffold(backgroundColor: widget.overlay ? Colors.transparent : null, body: widget.overlay ? const SizedBox.shrink() : const Center(child: CircularProgressIndicator()));
