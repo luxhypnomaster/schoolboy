@@ -286,7 +286,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         final event = ServiceEvent.decode(data);
         if (event is SessionListEvent && !result.isCompleted) {
           result.complete(event.sessions.map((s) => SshSessionInfo(
-            sessionId: s.sessionId, host: s.host ?? 'localhost',
+            sessionId: s.sessionId, logicalSessionId: s.logicalSessionId, host: s.host ?? 'localhost',
             port: s.port, username: s.username, displayName: s.displayName,
             kind: s.kind, connectionType: s.connectionType,
           )).toList());
@@ -321,7 +321,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
             (item) =>
                 item.kind == TabKind.terminal &&
                 (widget.overlay
-                    ? (item.sessionId == preferences.overlaySessionId || (preferences.overlaySessionId == null && item.displayName == preferences.target))
+                    ? (preferences.logicalSessionId != null ? item.logicalSessionId == preferences.logicalSessionId : (item.sessionId == preferences.overlaySessionId && item.displayName == preferences.target))
                     : item.displayName == preferences.target),
           )
           .firstOrNull;
@@ -703,6 +703,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _retry = null;
       _prefs.target = session.displayName;
       _prefs.overlaySessionId = session.sessionId;
+      _prefs.logicalSessionId = session.logicalSessionId;
       _prefs.disconnected = false;
     });
     _save();

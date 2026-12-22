@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 class ScrollPreferences {
   String? target;
   String? overlaySessionId;
+  String? logicalSessionId;
   String tmux = '';
   bool disconnected = false;
   bool floating = true;
@@ -35,6 +36,7 @@ class ScrollPreferences {
     return result
       ..target = value['target'] as String?
       ..overlaySessionId = value['overlaySessionId'] as String?
+      ..logicalSessionId = value['logicalSessionId'] as String?
       ..tmux = value['tmux'] as String? ?? ''
       ..disconnected = value['disconnected'] == true
       ..floating = value['floating'] != false
@@ -56,6 +58,7 @@ class ScrollPreferences {
     final snapshot = jsonEncode({
       'target': target,
       'overlaySessionId': overlaySessionId,
+      'logicalSessionId': logicalSessionId,
       'tmux': tmux,
       'disconnected': disconnected,
       'floating': floating,

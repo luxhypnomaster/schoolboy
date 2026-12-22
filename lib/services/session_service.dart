@@ -294,6 +294,7 @@ class SshSessionService extends TaskHandler {
   void _replyConnected(String sessionId, BackgroundSession session, ConnectCommand command) {
     _sendToUi(ConnectedEvent(
       sessionId: sessionId,
+      logicalSessionId: _logicalKey(command),
       displayName: command.displayName,
       username: command.username,
       port: session.port,
@@ -405,6 +406,7 @@ class SshSessionService extends TaskHandler {
   void _handleListSessions() {
     final summaries = _sessions.values.map((s) => SessionSummary(
           sessionId: s.sessionId,
+          logicalSessionId: _logicalSessions.entries.where((e) => e.value == s.sessionId).firstOrNull?.key,
           displayName: s.displayName,
           username: s.username,
           port: s.port,

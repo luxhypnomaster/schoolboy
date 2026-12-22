@@ -478,6 +478,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 completer.complete(
                   SshSessionInfo(
                     sessionId: event.sessionId,
+                    logicalSessionId: event.logicalSessionId,
                     host:
                         event.host ??
                         (connectionType == ConnectionType.ssh

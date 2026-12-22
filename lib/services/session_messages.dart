@@ -595,6 +595,7 @@ sealed class ServiceEvent {
 class ConnectedEvent extends ServiceEvent {
   final String? connectRequest;
   final String sessionId;
+  final String? logicalSessionId;
   final String displayName;
   final String username;
   final int port;
@@ -604,6 +605,7 @@ class ConnectedEvent extends ServiceEvent {
 
   ConnectedEvent({
     required this.sessionId,
+    this.logicalSessionId,
     required this.displayName,
     required this.username,
     required this.port,
@@ -618,6 +620,7 @@ class ConnectedEvent extends ServiceEvent {
         if (connectRequest != null) 'connectRequest': connectRequest,
         'type': 'connected',
         'sessionId': sessionId,
+        if (logicalSessionId != null) 'logicalSessionId': logicalSessionId,
         'displayName': displayName,
         'username': username,
         'port': port,
@@ -629,6 +632,7 @@ class ConnectedEvent extends ServiceEvent {
   factory ConnectedEvent.fromJson(Map<String, dynamic> json) => ConnectedEvent(
         connectRequest: json['connectRequest'] as String?,
         sessionId: json['sessionId'] as String,
+        logicalSessionId: json['logicalSessionId'] as String?,
         displayName: json['displayName'] as String,
         username: json['username'] as String,
         port: json['port'] as int,
@@ -704,6 +708,7 @@ class ReplayEvent extends ServiceEvent {
 
 class SessionSummary {
   final String sessionId;
+  final String? logicalSessionId;
   final String displayName;
   final String username;
   final int port;
@@ -714,6 +719,7 @@ class SessionSummary {
 
   SessionSummary({
     required this.sessionId,
+    this.logicalSessionId,
     required this.displayName,
     required this.username,
     required this.port,
@@ -725,6 +731,7 @@ class SessionSummary {
 
   Map<String, dynamic> toJson() => {
         'sessionId': sessionId,
+        if (logicalSessionId != null) 'logicalSessionId': logicalSessionId,
         'displayName': displayName,
         'username': username,
         'port': port,
@@ -736,6 +743,7 @@ class SessionSummary {
 
   factory SessionSummary.fromJson(Map<String, dynamic> json) => SessionSummary(
         sessionId: json['sessionId'] as String,
+        logicalSessionId: json['logicalSessionId'] as String?,
         displayName: json['displayName'] as String,
         username: json['username'] as String,
         port: json['port'] as int,
