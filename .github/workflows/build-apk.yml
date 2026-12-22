@@ -2,7 +2,7 @@ name: Build Scroll APK
 
 on:
   push:
-    branches: [prep/scroll-ui-feedback, main]
+    branches: [prep/scroll-ui-feedback, main, feat/scroll-focus-01]
     paths:
       - '**'
   workflow_dispatch:
@@ -40,7 +40,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: scroll-apk-${{ inputs.update_only && 'android-update' || inputs.publish_run != '' && 'recover-publication' || (inputs.baseline && 'baseline' || 'scroll') }}
+  group: scroll-apk-${{ github.ref_name }}-${{ inputs.update_only && 'android-update' || inputs.publish_run != '' && 'recover-publication' || (inputs.baseline && 'baseline' || 'scroll') }}
 
 jobs:
   build:
@@ -81,8 +81,8 @@ jobs:
         env:
           SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
           SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
-          VERSION_CODE: ${{ inputs.version_code || 17 }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref_name == 'feat/scroll-focus-01' && '0.1.16' || '0.1.15') }}
+          VERSION_CODE: ${{ inputs.version_code || (github.ref_name == 'feat/scroll-focus-01' && 18 || 17) }}
         run: |
           umask 077
           export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
@@ -160,8 +160,8 @@ jobs:
         env:
           R2: ${{ inputs.r2 }}
           GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
-          VERSION_CODE: ${{ inputs.version_code || 17 }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref_name == 'feat/scroll-focus-01' && '0.1.16' || '0.1.15') }}
+          VERSION_CODE: ${{ inputs.version_code || (github.ref_name == 'feat/scroll-focus-01' && 18 || 17) }}
         run: |
           tag="scroll-v$VERSION_NAME"
           source_commit=$(cat release/source-commit.txt)
@@ -250,8 +250,8 @@ jobs:
           SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
           SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
           SCROLL_TARGET_PLATFORM: android-x64
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
-          VERSION_CODE: ${{ inputs.version_code || 17 }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref_name == 'feat/scroll-focus-01' && '0.1.16' || '0.1.15') }}
+          VERSION_CODE: ${{ inputs.version_code || (github.ref_name == 'feat/scroll-focus-01' && 18 || 17) }}
         run: |
           umask 077
           export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
@@ -303,7 +303,7 @@ jobs:
           bash -n linux/schoolboy/schoolboy linux/schoolboy/install.sh
       - name: Package the Xubuntu kit
         env:
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref_name == 'feat/scroll-focus-01' && '0.1.16' || '0.1.15') }}
         run: |
           [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           stage="$RUNNER_TEMP/schoolboy-linux"
