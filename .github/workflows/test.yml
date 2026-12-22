@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: [master]
+    branches: [master, main, fix/scroll-multisession-01-r1]
   pull_request:
     branches: [master]
 
