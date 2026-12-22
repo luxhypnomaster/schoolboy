@@ -26,7 +26,7 @@ sealed class ServiceCommand {
       'history' => HistoryCommand(json['sessionId'] as String, json['request'] as int, recent: json['recent'] == true),
       'attach' => AttachCommand.fromJson(json),
       'detach' => DetachCommand.fromJson(json),
-      'list_sessions' => ListSessionsCommand(),
+      'list_sessions' => ListSessionsCommand(requestId: json['requestId'] as String?),
       'host_key_response' => HostKeyResponseCommand.fromJson(json),
       'auth_response' => AuthResponseCommand.fromJson(json),
       'reconnect' => ReconnectCommand.fromJson(json),
@@ -248,10 +248,11 @@ class DetachCommand extends ServiceCommand {
 }
 
 class ListSessionsCommand extends ServiceCommand {
-  ListSessionsCommand();
+  final String? requestId;
+  ListSessionsCommand({this.requestId});
 
   @override
-  Map<String, dynamic> toJson() => {'type': 'list_sessions'};
+  Map<String, dynamic> toJson() => {'type': 'list_sessions', if (requestId != null) 'requestId': requestId};
 }
 
 class ReconnectCommand extends ServiceCommand {
@@ -757,16 +758,19 @@ class SessionSummary {
 class SessionListEvent extends ServiceEvent {
   final List<SessionSummary> sessions;
 
-  SessionListEvent({required this.sessions});
+  final String? requestId;
+  SessionListEvent({required this.sessions, this.requestId});
 
   @override
   Map<String, dynamic> toJson() => {
         'type': 'session_list',
+        if (requestId != null) 'requestId': requestId,
         'sessions': sessions.map((s) => s.toJson()).toList(),
       };
 
   factory SessionListEvent.fromJson(Map<String, dynamic> json) =>
       SessionListEvent(
+        requestId: json['requestId'] as String?,
         sessions: (json['sessions'] as List)
             .map((s) => SessionSummary.fromJson(s as Map<String, dynamic>))
             .toList(),

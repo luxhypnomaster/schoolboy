@@ -280,11 +280,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<List<SshSessionInfo>> _refreshSessions() async {
     final result = Completer<List<SshSessionInfo>>();
+    final requestId = DateTime.now().microsecondsSinceEpoch.toString();
     void receive(Object data) {
       if (data is! String) return;
       try {
         final event = ServiceEvent.decode(data);
-        if (event is SessionListEvent && !result.isCompleted) {
+        if (event is SessionListEvent && event.requestId == requestId && !result.isCompleted) {
           result.complete(event.sessions.map((s) => SshSessionInfo(
             sessionId: s.sessionId, logicalSessionId: s.logicalSessionId, host: s.host ?? 'localhost',
             port: s.port, username: s.username, displayName: s.displayName,
@@ -295,7 +296,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
     FlutterForegroundTask.addTaskDataCallback(receive);
     try {
-      FlutterForegroundTask.sendDataToTask(ListSessionsCommand().encode());
+      FlutterForegroundTask.sendDataToTask(ListSessionsCommand(requestId: requestId).encode());
       return await result.future.timeout(const Duration(seconds: 2));
     } finally {
       FlutterForegroundTask.removeTaskDataCallback(receive);

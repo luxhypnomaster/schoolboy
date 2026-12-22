@@ -137,7 +137,7 @@ class SshSessionService extends TaskHandler {
       case DetachCommand():
         _handleDetach(command);
       case ListSessionsCommand():
-        _handleListSessions();
+        _handleListSessions(command.requestId);
       case HostKeyResponseCommand():
         _sessions[command.sessionId]?.handleHostKeyResponse(command);
       case AuthResponseCommand():
@@ -403,7 +403,7 @@ class SshSessionService extends TaskHandler {
     session.onDetach();
   }
 
-  void _handleListSessions() {
+  void _handleListSessions(String? requestId) {
     final summaries = _sessions.values.map((s) => SessionSummary(
           sessionId: s.sessionId,
           logicalSessionId: _logicalSessions.entries.where((e) => e.value == s.sessionId).firstOrNull?.key,
@@ -415,7 +415,7 @@ class SshSessionService extends TaskHandler {
           connectionType: s.connectionType,
           host: s.sshHost,
         )).toList();
-    _sendToUi(SessionListEvent(sessions: summaries).encode());
+    _sendToUi(SessionListEvent(sessions: summaries, requestId: requestId).encode());
   }
 
   void _handleAuthResponse(AuthResponseCommand command) {
