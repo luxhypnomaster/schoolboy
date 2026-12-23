@@ -26,6 +26,7 @@ class ScrollAndroid {
     required double edgeY,
     required bool edgeAnchor,
     bool serviceMenu = false,
+    bool allowCreate = false,
   }) async {
     ScrollDiag.event('WINDOW_REQUEST');
     final display = ui.PlatformDispatcher.instance.views.first.display;
@@ -45,7 +46,7 @@ class ScrollAndroid {
         x: 0, y: y, width: w, height: h, enableDrag: false,
       );
       if (updated != true) throw PlatformException(code: 'overlay_resize_failed');
-    } else {
+    } else if (allowCreate) {
       await FlutterOverlayWindow.showOverlay(
         width: w, height: h, alignment: OverlayAlignment.topRight,
         startPosition: OverlayPosition(0, y.toDouble()),
