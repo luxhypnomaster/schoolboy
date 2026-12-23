@@ -202,7 +202,7 @@ def main():
     endpoint, port = server_configuration()
     fingerprint = ssh_fingerprint(port)
     token = secrets.token_urlsafe(32)
-    wire = Path(__file__).resolve().with_name("schoolboy-pair-wire")
+    wire = Path("/usr/local/libexec/schoolboy/schoolboy-pair-wire")
     with subprocess.Popen([wire], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, bufsize=0) as process:
         try:
