@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Студент
+Comment=Терминал, сопряжение и диагностика
+Exec=/usr/local/bin/student
+Icon=student
+Terminal=true
+Categories=System;TerminalEmulator;
