@@ -7,6 +7,8 @@ import '../src/rust/api/simple.dart';
 
 class SchoolboyQr {
   const SchoolboyQr._(
+    this.username,
+    this.name,
     this.endpoint,
     this.port,
     this.tmux,
@@ -15,6 +17,8 @@ class SchoolboyQr {
     this.token,
   );
 
+  final String username;
+  final String name;
   final String endpoint;
   final int port;
   final String tmux;
@@ -22,9 +26,10 @@ class SchoolboyQr {
   final String pairEndpoint;
   final String token;
 
-  String get target => 'schoolboy@$endpoint';
+  String get target => '$username@$endpoint';
   bool get sample => pairEndpoint.isEmpty;
 
+  static final _username = RegExp(r'^[a-zA-Z_][a-zA-Z0-9_-]{0,31}$');
   static final _id = RegExp(r'^[a-fA-F0-9]{64}$');
   static final _tmux = RegExp(r'^[A-Za-z0-9_-]{1,80}$');
   static final _token = RegExp(r'^[A-Za-z0-9_-]{43}$');
@@ -52,14 +57,17 @@ class SchoolboyQr {
     try {
       data = jsonDecode(text);
     } on FormatException {
-      throw const FormatException('Повреждён JSON в QR Школьника.');
+      throw const FormatException('Повреждён JSON в QR сопряжения.');
     }
-    if (data is! Map<String, dynamic> || data['type'] != 'schoolboy') {
-      throw const FormatException('Это не QR Школьника.');
+    if (data is! Map<String, dynamic> || !['schoolboy', 'scroll-agent'].contains(data['type'])) {
+      throw const FormatException('Это не QR сопряжения.');
     }
     if (data['version'] is! int || data['version'] != 1) {
-      throw const FormatException('Версия QR Школьника не поддерживается.');
+      throw const FormatException('Версия QR сопряжения не поддерживается.');
     }
+    final legacy = data['type'] == 'schoolboy';
+    final username = data['username'];
+    final name = data['name'];
     final endpoint = data['endpoint'];
     final port = data['port'];
     final tmux = data['tmux'];
@@ -68,9 +76,10 @@ class SchoolboyQr {
     final token = data['pair_token'];
     if (data.length != _fields.length ||
         !_fields.every(data.containsKey) ||
-        data['name'] != 'Школьник' ||
+        name is! String || name.trim().isEmpty || name.length > 80 ||
+        username is! String || !_username.hasMatch(username) ||
+        (legacy && (name != 'Школьник' || username != 'schoolboy')) ||
         data['transport'] != 'iroh' ||
-        data['username'] != 'schoolboy' ||
         endpoint is! String ||
         !_id.hasMatch(endpoint) ||
         port is! int ||
@@ -86,9 +95,11 @@ class SchoolboyQr {
             (!_id.hasMatch(pair) ||
                 pair.toLowerCase() == endpoint.toLowerCase() ||
                 !_token.hasMatch(token)))) {
-      throw const FormatException('Недопустимые поля QR Школьника.');
+      throw const FormatException('Недопустимые поля QR сопряжения.');
     }
     return SchoolboyQr._(
+      username,
+      name,
       endpoint.toLowerCase(),
       port,
       tmux,

@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.1.1+3
+version: 0.1.19+21
 
 environment:
   sdk: ^3.13.0
@@ -43,6 +43,8 @@ dependencies:
       url: https://github.com/futpib/xterm.dart
       ref: d96d89f0a8996d22464b541351ff4773b1fa827e
   dartssh2: ^4.1.0
+  scroll_clipboard:
+    path: packages/scroll_clipboard
   openkeychain_ssh:
     path: packages/openkeychain_ssh
   path_provider: ^2.1.6

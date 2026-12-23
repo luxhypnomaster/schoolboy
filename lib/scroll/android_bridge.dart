@@ -11,6 +11,10 @@ import 'edge_handle.dart';
 class ScrollAndroid {
   static const _channel = MethodChannel('schoolboy/scroll');
 
+  static Future<bool> claimLaunch() async => await _channel.invokeMethod<bool>('claimLaunch') == true;
+
+  static Future<void> releaseLaunch() async { await _channel.invokeMethod<bool>('releaseLaunch'); }
+
   static Future<bool> canFloat() => FlutterOverlayWindow.isPermissionGranted();
 
   static Future<bool> requestFloat() async =>
@@ -22,6 +26,7 @@ class ScrollAndroid {
     required double edgeY,
     required bool edgeAnchor,
     bool serviceMenu = false,
+    bool allowCreate = false,
   }) async {
     ScrollDiag.event('WINDOW_REQUEST');
     final display = ui.PlatformDispatcher.instance.views.first.display;
@@ -41,7 +46,7 @@ class ScrollAndroid {
         x: 0, y: y, width: w, height: h, enableDrag: false,
       );
       if (updated != true) throw PlatformException(code: 'overlay_resize_failed');
-    } else {
+    } else if (allowCreate) {
       await FlutterOverlayWindow.showOverlay(
         width: w, height: h, alignment: OverlayAlignment.topRight,
         startPosition: OverlayPosition(0, y.toDouble()),

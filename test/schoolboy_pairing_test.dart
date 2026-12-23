@@ -35,6 +35,20 @@ void main() {
     expect(SchoolboyQr.parse(jsonEncode(sample))!.sample, isTrue);
   });
 
+  test('generic agent QR accepts independent users and sessions', () {
+    for (final user in ['student', 'friend', 'agent_3']) {
+      final parsed = SchoolboyQr.parse(jsonEncode({
+        ...qr(), 'type': 'scroll-agent', 'username': user,
+        'name': 'Agent', 'tmux': user,
+      }))!;
+      expect(parsed.target, '$user@${'a' * 64}');
+      expect(parsed.tmux, user);
+    }
+    expect(() => SchoolboyQr.parse(jsonEncode({
+      ...qr(), 'type': 'scroll-agent', 'username': 'bad@host',
+    })), throwsFormatException);
+  });
+
   test('T37 rejects invalid schema without exposing QR contents', () {
     for (final fields in [
       {'version': 2},

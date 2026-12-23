@@ -23,10 +23,10 @@ sealed class ServiceCommand {
       'disconnect' => DisconnectCommand.fromJson(json),
       'input' => InputCommand.fromJson(json),
       'resize' => ResizeCommand.fromJson(json),
-      'history' => HistoryCommand(json['sessionId'] as String, json['request'] as int, recent: json['recent'] == true),
+      'history' => HistoryCommand(json['sessionId'] as String, json['request'] as int, recent: json['recent'] == true, start: json['start'] as int?, end: json['end'] as int?),
       'attach' => AttachCommand.fromJson(json),
       'detach' => DetachCommand.fromJson(json),
-      'list_sessions' => ListSessionsCommand(),
+      'list_sessions' => ListSessionsCommand(requestId: json['requestId'] as String?),
       'host_key_response' => HostKeyResponseCommand.fromJson(json),
       'auth_response' => AuthResponseCommand.fromJson(json),
       'reconnect' => ReconnectCommand.fromJson(json),
@@ -80,6 +80,20 @@ class ConnectCommand extends ServiceCommand {
     this.host,
     this.sshPort,
   });
+
+  String? get logicalSessionId => keysOnly
+      ? jsonEncode([
+          connectionType.name,
+          kind.name,
+          endpointId,
+          host,
+          sshPort,
+          username,
+          tmuxSession,
+          hostKey,
+          identityIds ?? keyNames,
+        ])
+      : null;
 
   @override
   Map<String, dynamic> toJson() => {
@@ -203,7 +217,10 @@ class ResizeCommand extends ServiceCommand {
 }
 
 class HistoryCommand extends ServiceCommand {
-  HistoryCommand(this.sessionId, this.request, {this.recent = false});
+  HistoryCommand(this.sessionId, this.request, {this.recent = false, this.start, this.end});
+
+  final int? start;
+  final int? end;
 
   final bool recent;
 
@@ -214,6 +231,8 @@ class HistoryCommand extends ServiceCommand {
   Map<String, dynamic> toJson() => {
     'type': 'history', 'sessionId': sessionId, 'request': request,
     if (recent) 'recent': true,
+    if (start != null) 'start': start,
+    if (end != null) 'end': end,
   };
 }
 
@@ -248,10 +267,11 @@ class DetachCommand extends ServiceCommand {
 }
 
 class ListSessionsCommand extends ServiceCommand {
-  ListSessionsCommand();
+  final String? requestId;
+  ListSessionsCommand({this.requestId});
 
   @override
-  Map<String, dynamic> toJson() => {'type': 'list_sessions'};
+  Map<String, dynamic> toJson() => {'type': 'list_sessions', if (requestId != null) 'requestId': requestId};
 }
 
 class ReconnectCommand extends ServiceCommand {
@@ -595,6 +615,7 @@ sealed class ServiceEvent {
 class ConnectedEvent extends ServiceEvent {
   final String? connectRequest;
   final String sessionId;
+  final String? logicalSessionId;
   final String displayName;
   final String username;
   final int port;
@@ -604,6 +625,7 @@ class ConnectedEvent extends ServiceEvent {
 
   ConnectedEvent({
     required this.sessionId,
+    this.logicalSessionId,
     required this.displayName,
     required this.username,
     required this.port,
@@ -618,6 +640,7 @@ class ConnectedEvent extends ServiceEvent {
         if (connectRequest != null) 'connectRequest': connectRequest,
         'type': 'connected',
         'sessionId': sessionId,
+        if (logicalSessionId != null) 'logicalSessionId': logicalSessionId,
         'displayName': displayName,
         'username': username,
         'port': port,
@@ -629,6 +652,7 @@ class ConnectedEvent extends ServiceEvent {
   factory ConnectedEvent.fromJson(Map<String, dynamic> json) => ConnectedEvent(
         connectRequest: json['connectRequest'] as String?,
         sessionId: json['sessionId'] as String,
+        logicalSessionId: json['logicalSessionId'] as String?,
         displayName: json['displayName'] as String,
         username: json['username'] as String,
         port: json['port'] as int,
@@ -704,6 +728,7 @@ class ReplayEvent extends ServiceEvent {
 
 class SessionSummary {
   final String sessionId;
+  final String? logicalSessionId;
   final String displayName;
   final String username;
   final int port;
@@ -714,6 +739,7 @@ class SessionSummary {
 
   SessionSummary({
     required this.sessionId,
+    this.logicalSessionId,
     required this.displayName,
     required this.username,
     required this.port,
@@ -725,6 +751,7 @@ class SessionSummary {
 
   Map<String, dynamic> toJson() => {
         'sessionId': sessionId,
+        if (logicalSessionId != null) 'logicalSessionId': logicalSessionId,
         'displayName': displayName,
         'username': username,
         'port': port,
@@ -736,6 +763,7 @@ class SessionSummary {
 
   factory SessionSummary.fromJson(Map<String, dynamic> json) => SessionSummary(
         sessionId: json['sessionId'] as String,
+        logicalSessionId: json['logicalSessionId'] as String?,
         displayName: json['displayName'] as String,
         username: json['username'] as String,
         port: json['port'] as int,
@@ -749,16 +777,19 @@ class SessionSummary {
 class SessionListEvent extends ServiceEvent {
   final List<SessionSummary> sessions;
 
-  SessionListEvent({required this.sessions});
+  final String? requestId;
+  SessionListEvent({required this.sessions, this.requestId});
 
   @override
   Map<String, dynamic> toJson() => {
         'type': 'session_list',
+        if (requestId != null) 'requestId': requestId,
         'sessions': sessions.map((s) => s.toJson()).toList(),
       };
 
   factory SessionListEvent.fromJson(Map<String, dynamic> json) =>
       SessionListEvent(
+        requestId: json['requestId'] as String?,
         sessions: (json['sessions'] as List)
             .map((s) => SessionSummary.fromJson(s as Map<String, dynamic>))
             .toList(),

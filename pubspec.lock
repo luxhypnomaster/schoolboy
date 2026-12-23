@@ -806,6 +806,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.1"
+  scroll_clipboard:
+    dependency: "direct main"
+    description:
+      path: "packages/scroll_clipboard"
+      relative: true
+    source: path
+    version: "0.1.0"
   shared_preferences:
     dependency: transitive
     description:

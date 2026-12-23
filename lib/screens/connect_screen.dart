@@ -56,6 +56,7 @@ Future<void> ensureScrollServiceStarted({required bool activityAttached}) async 
         notificationTitle: 'Свиток',
         notificationText: 'Connecting...',
         notificationButtons: [
+          NotificationButton(id: 'close_overlay', text: 'Закрыть шторку'),
           NotificationButton(id: 'disconnect_all', text: 'Disconnect all'),
         ],
         callback: startCallback,
@@ -75,7 +76,7 @@ class ConnectScreen extends StatefulWidget {
   final String? scrollTmux;
   final ValueChanged<String>? onTmuxChanged;
   final bool quiet;
-  final SshSessionInfo? reusableSession;
+  final ValueChanged<SshSessionInfo?>? onBackgroundResult;
   final List<SshSessionInfo> existingSessions;
 
   const ConnectScreen({
@@ -87,7 +88,7 @@ class ConnectScreen extends StatefulWidget {
     this.scrollTmux,
     this.onTmuxChanged,
     this.quiet = false,
-    this.reusableSession,
+    this.onBackgroundResult,
     this.existingSessions = const [],
   });
 
@@ -96,6 +97,7 @@ class ConnectScreen extends StatefulWidget {
 }
 
 class _ConnectScreenState extends State<ConnectScreen> {
+  VoidCallback? _cancelBackgroundWait;
   final _targetController = TextEditingController();
   late final _tmux = TextEditingController(text: widget.scrollTmux ?? '');
   ConnectionType _connectionType = ConnectionType.iroh;
@@ -104,6 +106,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   bool _useDefaultRelays = true;
   List<String> _customRelayUrls = [];
   bool _connecting = false;
+  bool _scanning = false;
   bool _pairing = false;
   String? _error;
   String? _targetError;
@@ -119,9 +122,17 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _initialize() async {
-    await Future.wait([_loadConnections(), _loadIdentityOptions(), _initConnectionType()]);
-    final profile = widget.autoProfile;
-    if (mounted && profile != null) _onSavedConnectionTap(profile);
+    try {
+      await Future.wait([_loadConnections(), _loadIdentityOptions(), _initConnectionType()]);
+      final profile = widget.autoProfile;
+      if (mounted && profile != null) _onSavedConnectionTap(profile);
+    } catch (_) {
+      if (mounted && widget.onBackgroundResult != null) {
+        _finishBackground(null);
+      } else {
+        rethrow;
+      }
+    }
   }
 
   Future<void> _initConnectionType() async {
@@ -242,6 +253,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _scanTarget() async {
+    if (_scanning || _pairing || _connecting) return;
+    setState(() {
+      _scanning = true;
+      _error = null;
+    });
     final String? result;
     try {
       result = widget.scanQr != null
@@ -252,6 +268,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
     } catch (e) {
       if (mounted) setState(() => _error = 'Не удалось открыть камеру: $e');
       return;
+    } finally {
+      if (mounted) setState(() => _scanning = false);
     }
     // Use a non-nullable value in the closures below. In particular a
     // result assigned inside try/catch is not promoted inside setState.
@@ -267,7 +285,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               _connectionType = ConnectionType.iroh;
               _targetController.text = qr.target;
               _tmux.text = qr.tmux;
-              _error = 'Тестовый QR. Для сопряжения запустите schoolboy-pair.';
+              _error = 'Тестовый QR. Для сопряжения откройте свежий QR в лаунчере.';
             });
             return;
           }
@@ -281,6 +299,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
     setState(() {
       _targetController.text = scanned.trim();
+      _error = null;
       _targetError = null;
       _identitySelectionEdited = false;
       _selectIdentitiesForTarget();
@@ -299,7 +318,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     });
     try {
       final keys = KeyStorage.instance;
-      final name = 'schoolboy-${qr.endpoint}';
+      final name = '${qr.username}-${qr.endpoint}';
       final existing = (await keys.listKeys()).where((key) => key.name == name).firstOrNull;
       final key = existing ?? await keys.generateKey(name);
       await registerSchoolboyKey(qr, key);
@@ -311,7 +330,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         tmuxSession: qr.tmux,
         irohPort: qr.port,
       );
-      await _connectTo(qr.target, pairedProfile: profile, newPairing: true);
+      await _connectTo(qr.target, pairedProfile: profile);
     } on PairingRejected {
       if (mounted) setState(() => _error = 'Сопряжение отклонено. Откройте свежий QR на ноутбуке.');
     } on FormatException catch (error) {
@@ -325,11 +344,21 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   @override
   void dispose() {
+    _cancelBackgroundWait?.call();
     _targetController.dispose();
     _tmux.dispose();
     super.dispose();
   }
 
+
+  void _finishBackground(SshSessionInfo? result) {
+    final callback = widget.onBackgroundResult;
+    if (callback != null) {
+      callback(result);
+    } else {
+      Navigator.of(context).pop(result);
+    }
+  }
 
   Future<void> _connectTo(
     String target, {
@@ -339,7 +368,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
     bool useDefaultRelays = true,
     List<String> customRelayUrls = const [],
     SavedConnection? pairedProfile,
-    bool newPairing = false,
   }) async {
     if (_connecting) return;
     final scroll = widget.scrollTmux != null;
@@ -347,7 +375,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         ? pairedProfile?.tmuxSession ?? _tmux.text.trim() : null;
     if (tmuxName != null && !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(tmuxName)) {
       if (widget.quiet) {
-        Navigator.of(context).pop();
+        _finishBackground(null);
       } else {
         setState(() => _error = 'Введите имя существующей сессии tmux.');
       }
@@ -372,6 +400,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
             _targetError = e.message.toString();
             _error = null;
           });
+          if (widget.onBackgroundResult != null) _finishBackground(null);
           return;
         }
         username = parsed.username;
@@ -393,14 +422,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
     final pinned = pairedProfile ?? _savedConnections
         .where((item) => item.target == savedTarget && item.hostKey != null)
         .firstOrNull;
-    final reusable = widget.reusableSession;
-    if (!newPairing && widget.returnResult && reusable != null && reusable.connectionType == connectionType
-        && reusable.displayName == savedTarget && reusable.kind == kind
-        && tmuxName == widget.scrollTmux) {
-      Navigator.of(context).pop(reusable);
-      return;
-    }
-
     setState(() {
       _connecting = true;
       _error = null;
@@ -478,6 +499,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 completer.complete(
                   SshSessionInfo(
                     sessionId: event.sessionId,
+                    logicalSessionId: event.logicalSessionId,
                     host:
                         event.host ??
                         (connectionType == ConnectionType.ssh
@@ -501,7 +523,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
           } catch (_) {}
         }
 
+        if (!mounted) return;
         FlutterForegroundTask.addTaskDataCallback(onData);
+        if (widget.onBackgroundResult != null) {
+          _cancelBackgroundWait = () {
+            FlutterForegroundTask.removeTaskDataCallback(onData);
+            if (!completer.isCompleted) completer.completeError(StateError('Background UI disposed'));
+          };
+        }
         FlutterForegroundTask.sendDataToTask(
           ConnectCommand(
             connectionType: connectionType,
@@ -525,8 +554,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
         final SshSessionInfo sessionInfo;
         try {
-          sessionInfo = await completer.future.timeout(const Duration(seconds: 22));
+          sessionInfo = widget.onBackgroundResult != null
+              ? await completer.future
+              : await completer.future.timeout(const Duration(seconds: 22));
         } finally {
+          _cancelBackgroundWait = null;
           FlutterForegroundTask.removeTaskDataCallback(onData);
         }
         if (tmuxName != null) widget.onTmuxChanged?.call(tmuxName);
@@ -551,7 +583,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         if (!mounted) return;
 
         if (widget.returnResult) {
-          Navigator.of(context).pop(sessionInfo);
+          _finishBackground(sessionInfo);
         } else {
           Navigator.of(context).push(
             MaterialPageRoute(
@@ -606,7 +638,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         );
 
         if (widget.returnResult) {
-          Navigator.of(context).pop(sessionInfo);
+          _finishBackground(sessionInfo);
         } else {
           Navigator.of(context).push(
             MaterialPageRoute(
@@ -618,7 +650,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     } catch (e) {
       if (!mounted) return;
       if (widget.quiet) {
-        Navigator.of(context).pop();
+        _finishBackground(null);
       } else {
         setState(() => _error = e.toString());
       }
@@ -735,6 +767,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.onBackgroundResult != null) return const SizedBox.shrink();
     if (widget.quiet) {
       return const Scaffold(
         backgroundColor: Colors.transparent,
@@ -823,11 +856,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       tooltip: 'Paste target',
                       onPressed: _connecting ? null : _pasteTarget,
                     ),
-                    if (Platform.isAndroid)
+                    if (Platform.isAndroid || widget.scanQr != null)
                       IconButton(
                         icon: const Icon(Icons.qr_code_scanner),
                         tooltip: 'Scan QR code',
-                        onPressed: _connecting || _pairing ? null : _scanTarget,
+                        onPressed: _connecting || _scanning || _pairing ? null : _scanTarget,
                       ),
                   ],
                 ),

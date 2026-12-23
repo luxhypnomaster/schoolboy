@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
+import 'clipboard.dart';
+import 'overlay_message.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xterm/xterm.dart';
 
@@ -23,6 +25,7 @@ import 'android_bridge.dart';
 import 'ansi_palette.dart';
 import 'edge_handle.dart';
 import 'history.dart';
+import 'history_page.dart';
 import 'preferences.dart';
 import 'terminal_view.dart';
 import 'text_buffer.dart';
@@ -39,9 +42,13 @@ class ScrollHome extends StatefulWidget {
 }
 
 class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
+  final _headerKey = GlobalKey();
+  String? _lastHeaderGeometry;
   final _viewport = GlobalKey<ScrollTerminalState>();
   var _terminalTab = GlobalKey<TerminalTabState>();
   Terminal? _history;
+  int _historyStart = -2000;
+  bool _historyAtStart = false;
   Terminal? _liveMirror;
   String? _lastCapture;
   Timer? _outputPoll;
@@ -57,6 +64,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   bool _ready = false;
   bool _connecting = false;
   bool _profileRoute = false;
+  SavedConnection? _backgroundProfile;
   bool _floating = false;
   bool _expanded = true;
   bool _gesturing = false;
@@ -77,6 +85,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Completer<String?>? _qrWaiting;
   String? _qrRequest;
   bool _scannerRunning = false;
+  Completer<void>? _qrAccepted;
+  Completer<void>? _qrOpened;
+  bool _scannerCancelled = false;
+  String? _scannerRequest;
+  Route<String>? _scannerRoute;
   String? _activationInFlight;
   String? _activationDone;
   bool _overlayOwnsPreferences = false;
@@ -114,19 +127,34 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
   }
 
+  bool _launchInProgress = false;
+
   Future<void> _launchOverlay() async {
+    if (_launchInProgress || _scannerRunning) return;
+    _launchInProgress = true;
+    var claimed = false;
+    try {
+    claimed = await ScrollAndroid.claimLaunch();
+    if (!claimed) return;
     _preferences = await ScrollPreferences.load();
     if (!mounted) return;
     if (await FlutterOverlayWindow.isActive()) {
+      await _sendOverlay({'scroll': 'showExisting'});
       await ScrollAndroid.background();
       return;
     }
     try {
       await ensureScrollServiceStarted(activityAttached: true);
       if (!mounted) return;
+      // Native emergency close can leave the Activity's cached flag stale.
+      setState(() => _floating = false);
       await _showFloating(request: true);
     } catch (error) {
       if (mounted) _notice('Не удалось запустить SSH-сервис: $error');
+    }
+    } finally {
+      try { if (claimed) await ScrollAndroid.releaseLaunch(); }
+      finally { _launchInProgress = false; }
     }
   }
 
@@ -154,24 +182,32 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
   }
 
+  // Application-level acknowledgements arrive through the overlay listener.
+  // The transport reply is not reliable in the pinned overlay plugin.
+  Future<void> _sendOverlay(Map<String, dynamic> message) async {
+    await sendOverlayMessage(() => FlutterOverlayWindow.shareData(message));
+  }
+
   Future<void> _onOverlayMessage(dynamic message) async {
     if (message is! Map) return;
     final transaction = message['transaction'];
-    if (widget.overlay && message['scroll'] == 'release') {
+    if (widget.overlay && message['scroll'] == 'showExisting') {
+      if (mounted && _floating && _menuDepth == 0 && _qrWaiting == null) await _setExpanded(true);
+    } else if (widget.overlay && message['scroll'] == 'release') {
       if (!mounted) return;
       setState(() { _session = null; _ready = false; });
       await WidgetsBinding.instance.endOfFrame;
       _overlayOwnsPreferences = false;
       if (_preferences != null) await _prefs.save();
       _activationDone = null;
-      await FlutterOverlayWindow.shareData({'scroll': 'released', 'transaction': transaction});
+      await _sendOverlay({'scroll': 'released', 'transaction': transaction});
     } else if (!widget.overlay && message['scroll'] == 'released') {
       final waiting = _overlayReleased;
       if (transaction == _handoffId && waiting != null && !waiting.isCompleted) waiting.complete();
     } else if (widget.overlay && message['scroll'] == 'activate') {
       if (transaction is! String) return;
       if (_activationDone == transaction) {
-        await FlutterOverlayWindow.shareData({'scroll': 'activated', 'transaction': transaction});
+        await _sendOverlay({'scroll': 'activated', 'transaction': transaction});
         return;
       }
       if (_activationInFlight != null) return;
@@ -193,38 +229,96 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         }
       }
       _activationDone = transaction;
-      await FlutterOverlayWindow.shareData({'scroll': 'activated', 'transaction': transaction});
+      await _sendOverlay({'scroll': 'activated', 'transaction': transaction});
       } finally { _activationInFlight = null; }
     } else if (!widget.overlay && (message['scroll'] == 'scanQr' || message['scroll'] == 'bootstrapService')) {
-      if (_scannerRunning) return;
-      _scannerRunning = true;
       final request = message['request'];
+      if (request is! String) return;
+      if (_scannerRunning) {
+        if (_scannerRequest != request) {
+          await _sendOverlay({'scroll': 'qrResult', 'request': request,
+            'error': 'Другая системная операция уже выполняется.'});
+        }
+        return;
+      }
+      _scannerRunning = true;
+      _scannerRequest = request;
+      _scannerCancelled = false;
+      ScrollDiag.event('QR_REQUEST_RECEIVED');
       String? value;
       String? error;
+      var activityReady = false;
       try {
-        await ScrollAndroid.foreground();
+        await _sendOverlay({'scroll': 'qrAccepted', 'request': request});
+        final overlayActive = await FlutterOverlayWindow.isActive().timeout(const Duration(seconds: 3));
+        if (_scannerCancelled || !mounted || !overlayActive) return;
+        await ScrollAndroid.foreground().timeout(const Duration(seconds: 6));
+        activityReady = true;
+        final stillActive = await FlutterOverlayWindow.isActive().timeout(const Duration(seconds: 3));
+        if (_scannerCancelled || !mounted || !stillActive) return;
+        ScrollDiag.event('QR_ACTIVITY_READY');
         // Android may refuse a background Activity launch when no overlay
         // is visible. Hide only AFTER the Activity actually resumes.
-        await ScrollAndroid.visible(false);
+        await ScrollAndroid.visible(false).timeout(const Duration(seconds: 5));
+        if (_scannerCancelled || !mounted) return;
         if (message['scroll'] == 'bootstrapService') {
+          await _sendOverlay({'scroll': 'qrOpened', 'request': request});
+          if (_scannerCancelled || !mounted) return;
           await ensureScrollServiceStarted(activityAttached: true);
         } else if (mounted) {
-          value = await Navigator.of(context).push<String>(
-            MaterialPageRoute(builder: (_) => const QrScannerScreen()),
-          );
+          final route = MaterialPageRoute<String>(builder: (_) => const QrScannerScreen());
+          _scannerRoute = route;
+          ScrollDiag.event('QR_ROUTE_PUSH');
+          final routeResult = Navigator.of(context).push<String>(route);
+          await _sendOverlay({'scroll': 'qrOpened', 'request': request});
+          value = await routeResult;
         }
       } catch (e) {
         error = e.toString();
+        ScrollDiag.event('QR_ACTIVITY_ERROR');
       } finally {
-        try { await ScrollAndroid.background(); } catch (_) {}
-        _scannerRunning = false;
-        await FlutterOverlayWindow.shareData({
-          'scroll': 'qrResult', 'request': request, 'value': value, 'error': error,
-        });
+        final route = _scannerRoute;
+        _scannerRoute = null;
+        if (route != null && route.isActive) route.navigator?.removeRoute(route);
+        try {
+          if (activityReady && !_scannerCancelled && mounted) {
+            try { await ScrollAndroid.background().timeout(const Duration(seconds: 3)); } catch (_) {}
+          }
+          if (mounted) {
+            await _sendOverlay({
+              'scroll': 'qrResult', 'request': request,
+              'value': _scannerCancelled ? null : value,
+              'error': _scannerCancelled ? null : error,
+            });
+          }
+        } finally {
+          _scannerRunning = false;
+          _scannerRequest = null;
+          ScrollDiag.event('QR_ACTIVITY_FINISHED');
+        }
+      }
+    } else if (!widget.overlay && message['scroll'] == 'qrCancel') {
+      if (message['request'] == _scannerRequest) {
+        _scannerCancelled = true;
+        final route = _scannerRoute;
+        if (route != null && route.isActive) route.navigator?.removeRoute(route);
+        ScrollDiag.event('QR_CANCEL_RECEIVED');
+      }
+    } else if (widget.overlay && message['scroll'] == 'qrOpened') {
+      final opened = _qrOpened;
+      if (message['request'] == _qrRequest && opened != null && !opened.isCompleted) opened.complete();
+    } else if (widget.overlay && message['scroll'] == 'qrAccepted') {
+      final accepted = _qrAccepted;
+      if (message['request'] == _qrRequest && accepted != null && !accepted.isCompleted) {
+        accepted.complete();
       }
     } else if (widget.overlay && message['scroll'] == 'qrResult') {
       final waiting = _qrWaiting;
       if (message['request'] == _qrRequest && waiting != null && !waiting.isCompleted) {
+        final accepted = _qrAccepted;
+        if (accepted != null && !accepted.isCompleted) accepted.complete();
+        final opened = _qrOpened;
+        if (opened != null && !opened.isCompleted) opened.complete();
         final error = message['error'];
         if (error != null) {
           waiting.completeError(StateError(error.toString()));
@@ -233,30 +327,32 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         }
       }
     } else if (!widget.overlay && message['scroll'] == 'import') {
+      if (_fileOperation) return;
       _fileOperation = true;
       try {
         final file = await ScrollAndroid.importFile();
         if (file != null) {
           final value = await ScrollDraft.read(file);
           await file.delete();
-          await FlutterOverlayWindow.shareData({'scroll': 'imported', 'text': value});
+          await _sendOverlay({'scroll': 'imported', 'text': value});
         }
       } catch (error) {
-        await FlutterOverlayWindow.shareData({'scroll': 'fileError', 'error': error.toString()});
+        await _sendOverlay({'scroll': 'fileError', 'error': error.toString()});
       }
       finally { _fileOperation = false; }
     } else if (widget.overlay && message['scroll'] == 'imported') {
       if (mounted) _appendDraft(message['text'] as String);
     } else if (!widget.overlay && message['scroll'] == 'export') {
+      if (_fileOperation) return;
       _fileOperation = true;
       try {
         final file = File(message['path'] as String);
         final share = message['share'] == true;
         await ScrollAndroid.exportFile(file, share: share);
         if (!share) await file.delete();
-        await FlutterOverlayWindow.shareData({'scroll': 'exported'});
+        await _sendOverlay({'scroll': 'exported'});
       } catch (error) {
-        await FlutterOverlayWindow.shareData({'scroll': 'fileError', 'error': error.toString()});
+        await _sendOverlay({'scroll': 'fileError', 'error': error.toString()});
       }
       finally { _fileOperation = false; }
     } else if (widget.overlay && message['scroll'] == 'exported') {
@@ -271,13 +367,14 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<List<SshSessionInfo>> _refreshSessions() async {
     final result = Completer<List<SshSessionInfo>>();
+    final requestId = DateTime.now().microsecondsSinceEpoch.toString();
     void receive(Object data) {
       if (data is! String) return;
       try {
         final event = ServiceEvent.decode(data);
-        if (event is SessionListEvent && !result.isCompleted) {
+        if (event is SessionListEvent && event.requestId == requestId && !result.isCompleted) {
           result.complete(event.sessions.map((s) => SshSessionInfo(
-            sessionId: s.sessionId, host: s.host ?? 'localhost',
+            sessionId: s.sessionId, logicalSessionId: s.logicalSessionId, host: s.host ?? 'localhost',
             port: s.port, username: s.username, displayName: s.displayName,
             kind: s.kind, connectionType: s.connectionType,
           )).toList());
@@ -286,7 +383,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
     FlutterForegroundTask.addTaskDataCallback(receive);
     try {
-      FlutterForegroundTask.sendDataToTask(ListSessionsCommand().encode());
+      FlutterForegroundTask.sendDataToTask(ListSessionsCommand(requestId: requestId).encode());
       return await result.future.timeout(const Duration(seconds: 2));
     } finally {
       FlutterForegroundTask.removeTaskDataCallback(receive);
@@ -312,7 +409,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
             (item) =>
                 item.kind == TabKind.terminal &&
                 (widget.overlay
-                    ? (item.sessionId == preferences.overlaySessionId || (preferences.overlaySessionId == null && item.displayName == preferences.target))
+                    ? (preferences.logicalSessionId != null ? item.logicalSessionId == preferences.logicalSessionId : (item.sessionId == preferences.overlaySessionId && item.displayName == preferences.target))
                     : item.displayName == preferences.target),
           )
           .firstOrNull;
@@ -339,11 +436,22 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<dynamic> _onAndroid(MethodCall call) async {
+    if (call.method == 'overlayEmergencyClosed' && !widget.overlay) {
+      _scannerCancelled = true;
+      final route = _scannerRoute;
+      if (route != null && route.isActive) route.navigator?.removeRoute(route);
+      if (mounted) setState(() => _floating = false);
+      return null;
+    }
     switch (call.method) {
       case 'metricsChanged':
         if (_floating) await _resize();
       case 'showScroll':
-        if (_floating) await _setExpanded(true);
+        if (!widget.overlay) {
+          await _launchOverlay();
+        } else if (_floating && _qrWaiting == null) {
+          await _setExpanded(true);
+        }
       case 'shownActivity':
         break;
       case 'sharedFile':
@@ -362,11 +470,27 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Activity resume must not close the independent overlay.
+    if (!widget.overlay && state == AppLifecycleState.detached) {
+      _scannerCancelled = true;
+      final route = _scannerRoute;
+      if (route != null && route.isActive) route.navigator?.removeRoute(route);
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _scannerCancelled = true;
+    final request = _qrRequest;
+    final waiting = _qrWaiting;
+    if (request != null && waiting != null && !waiting.isCompleted) {
+      waiting.complete(null);
+      final accepted = _qrAccepted;
+      final opened = _qrOpened;
+      if (accepted != null && !accepted.isCompleted) accepted.complete();
+      if (opened != null && !opened.isCompleted) opened.complete();
+      unawaited(_sendOverlay({'scroll': 'qrCancel', 'request': request}).catchError((Object _) {}));
+    }
     _overlayMessages?.cancel();
     _noticeTimer?.cancel();
     _retry?.cancel();
@@ -416,7 +540,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       await _prefs.save();
       if (!mounted) return;
       _layoutScreenHeight = MediaQuery.sizeOf(context).height;
-      await ScrollAndroid.window(width: .045, height: _prefs.height, edgeY: _prefs.edgeY, edgeAnchor: true);
+      await ScrollAndroid.window(width: .045, height: _prefs.height, edgeY: _prefs.edgeY, edgeAnchor: true, allowCreate: true);
       if (!mounted) return;
       setState(() {
         _floating = true;
@@ -429,10 +553,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _handoffId = DateTime.now().microsecondsSinceEpoch.toString();
       final activation = {'scroll': 'activate', 'transaction': _handoffId};
       final retry = Timer.periodic(const Duration(milliseconds: 500), (_) {
-        if (!waiting.isCompleted) unawaited(FlutterOverlayWindow.shareData(activation));
+        if (!waiting.isCompleted) unawaited(_sendOverlay(activation));
       });
       try {
-        unawaited(FlutterOverlayWindow.shareData(activation));
+        unawaited(_sendOverlay(activation));
         try {
           await waiting.future.timeout(const Duration(seconds: 12));
         } on TimeoutException {
@@ -459,14 +583,24 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _hideFloating() async {
     if (!_floating) return;
     if (widget.overlay) {
-      setState(() => _session = null);
+      setState(() { _floating = false; _session = null; });
+      final request = _qrRequest;
+      if (request != null) {
+        final accepted = _qrAccepted;
+        final opened = _qrOpened;
+        final waiting = _qrWaiting;
+        if (accepted != null && !accepted.isCompleted) accepted.complete();
+        if (opened != null && !opened.isCompleted) opened.complete();
+        if (waiting != null && !waiting.isCompleted) waiting.complete(null);
+        unawaited(_sendOverlay({'scroll': 'qrCancel', 'request': request}).catchError((Object _) {}));
+      }
       await WidgetsBinding.instance.endOfFrame;
     }
     if (!widget.overlay) {
       final waiting = _overlayReleased = Completer<void>();
       try {
         _handoffId = DateTime.now().microsecondsSinceEpoch.toString();
-        unawaited(FlutterOverlayWindow.shareData({'scroll': 'release', 'transaction': _handoffId}));
+        unawaited(_sendOverlay({'scroll': 'release', 'transaction': _handoffId}));
         await waiting.future.timeout(const Duration(seconds: 3));
       } on TimeoutException {
         _notice('Overlay не подтвердил освобождение терминала.');
@@ -487,6 +621,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<void> _resize() async {
     if (!_floating || _menuDepth > 0) return;
+    if (widget.overlay && !await FlutterOverlayWindow.isActive()) return;
     await ScrollAndroid.window(
       width: _width,
       height: _prefs.height,
@@ -523,6 +658,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<String?> _scanInActivity() => _activityOperation('scanQr');
 
+  Future<void> _ensureBackgroundService() async {
+    if (!await FlutterForegroundTask.isRunningService) {
+      throw StateError('SSH-сервис остановлен. Повторно откройте Свиток.');
+    }
+  }
+
   Future<void> _ensureServiceInActivity() async {
     if (await FlutterForegroundTask.isRunningService) return;
     await _activityOperation('bootstrapService');
@@ -532,25 +673,49 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<String?> _activityOperation(String operation) async {
-    if (_qrWaiting != null) return null;
+    if (_qrWaiting != null) throw StateError('Системная операция уже выполняется.');
     final waiting = _qrWaiting = Completer<String?>();
+    final accepted = _qrAccepted = Completer<void>();
+    final opened = _qrOpened = Completer<void>();
     final request = _qrRequest = DateTime.now().microsecondsSinceEpoch.toString();
     try {
-      await ScrollAndroid.focus(false);
-      await FlutterOverlayWindow.shareData({'scroll': operation, 'request': request});
-      return await waiting.future.timeout(const Duration(minutes: 3));
+      await ScrollAndroid.focus(false).timeout(const Duration(seconds: 5));
+      if (!mounted || !_floating) return null;
+      ScrollDiag.event('QR_REQUEST_SENT');
+      final result = waiting.future.timeout(const Duration(minutes: 3));
+      final ack = accepted.future.timeout(const Duration(seconds: 10));
+      final ready = opened.future.timeout(const Duration(seconds: 20));
+      final sent = _sendOverlay({'scroll': operation, 'request': request});
+      final values = await Future.wait<Object?>([ack, result, ready, sent], eagerError: true);
+      return values[1] as String?;
+    } catch (error) {
+      ScrollDiag.event('QR_REQUEST_FAILURE');
+      try { await _sendOverlay({'scroll': 'qrCancel', 'request': request}).timeout(const Duration(seconds: 2)); } catch (_) {}
+      if (error is TimeoutException) {
+        throw StateError('Сканер не ответил. Повторите запуск.');
+      }
+      rethrow;
     } finally {
-      _qrWaiting = null;
-      _qrRequest = null;
-      if (mounted) {
-        await ScrollAndroid.visible(true);
-        if (_menuDepth > 0) await ScrollAndroid.focus(true);
+      try {
+        if (mounted && _floating && await FlutterOverlayWindow.isActive().timeout(const Duration(seconds: 3))) {
+          if (mounted && _floating) await ScrollAndroid.visible(true).timeout(const Duration(seconds: 5));
+          if (mounted && _floating && _menuDepth > 0) {
+            await ScrollAndroid.focus(true).timeout(const Duration(seconds: 5));
+          }
+        }
+      } catch (_) {
+        // The overlay can disappear independently during the handoff.
+      } finally {
+        _qrAccepted = null;
+        _qrOpened = null;
+        _qrWaiting = null;
+        _qrRequest = null;
       }
     }
   }
 
   Future<void> _connections() async {
-    if (_profileRoute || !mounted) return;
+    if (_profileRoute || _backgroundProfile != null || !mounted) return;
     _profileRoute = true;
     try {
       await _openMenuWindow();
@@ -563,7 +728,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
             onTmuxChanged: (value) => _prefs.tmux = value,
             scanQr: _scanInActivity,
             ensureService: _ensureServiceInActivity,
-            reusableSession: _ready ? _session : null,
             existingSessions: [?_session],
           ),
         ),
@@ -599,44 +763,34 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _connectSaved() async {
-    if (_profile == null ||
-        _profileRoute ||
-        _connecting ||
-        _ready ||
-        !mounted) {
+    if (_prefs.disconnected || _profile == null || _profileRoute || _backgroundProfile != null ||
+        _connecting || _ready || !mounted) {
       return;
     }
-    _profileRoute = true;
-    setState(() => _connecting = true);
-    try {
-      await _openMenuWindow();
-      final result = await Navigator.of(context).push<SshSessionInfo>(
-        PageRouteBuilder(
-          transitionDuration: Duration.zero,
-          reverseTransitionDuration: Duration.zero,
-          opaque: true,
-          pageBuilder: (_, _, _) => ConnectScreen(
-            returnResult: true,
-            scrollTmux: _prefs.tmux,
-            autoProfile: _profile,
-            ensureService: _ensureServiceInActivity,
-            quiet: true,
-          ),
-        ),
-      );
-      if (!mounted) return;
+    setState(() {
+      _connecting = true;
+      _backgroundProfile = _profile;
+    });
+  }
+
+  void _backgroundResult(SshSessionInfo? result) {
+    if (!mounted || _backgroundProfile == null) return;
+    setState(() => _backgroundProfile = null);
+    if (_prefs.disconnected) {
+      // An explicit power-off wins over a late successful connection.
       if (result != null) {
-        _accept(result);
-      } else {
-        setState(() => _connecting = false);
-        _notice(
-          'Повторное подключение не удалось. Откройте «Подключения» для диагностики.',
+        FlutterForegroundTask.sendDataToTask(
+          DisconnectCommand(sessionId: result.sessionId).encode(),
         );
-        _scheduleRetry();
       }
-    } finally {
-      _profileRoute = false;
-      await _closeMenuWindow();
+      return;
+    }
+    if (result != null) {
+      _accept(result);
+    } else {
+      setState(() => _connecting = false);
+      _notice('Повторное подключение не удалось. Откройте «Подключения» для диагностики.');
+      _scheduleRetry();
     }
   }
 
@@ -693,6 +847,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _retry = null;
       _prefs.target = session.displayName;
       _prefs.overlaySessionId = session.sessionId;
+      _prefs.logicalSessionId = session.logicalSessionId;
       _prefs.disconnected = false;
     });
     _save();
@@ -705,9 +860,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _profile = list
         .where((item) => item.target == session.displayName)
         .firstOrNull;
-    if (_prefs.floating && !_floating && !_profileRoute) {
-      await _showFloating(request: true);
-    }
   }
 
   void _onClosed(SshSessionInfo session, String reason, {bool error = false}) {
@@ -749,6 +901,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _power() async {
+    if (_backgroundProfile != null && _prefs.disconnected) {
+      _notice('Ожидается завершение предыдущей попытки подключения.');
+      return;
+    }
     if (_ready || _connecting || _retry != null) {
       _retry?.cancel();
       if (_session case final active?) {
@@ -891,14 +1047,15 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<T> _withClipboard<T>(Future<T> Function() operation) async {
-    if (_floating) {
-      await ScrollAndroid.focus(true);
-      await Future<void>.delayed(const Duration(milliseconds: 90));
-    }
+    final temporaryFocus = _floating && _menuDepth == 0;
     try {
+      if (_floating) {
+        await ScrollAndroid.focus(true);
+        await ScrollClipboard.awaitWindowFocus();
+      }
       return await operation();
     } finally {
-      if (_floating && !_editorOpen) await ScrollAndroid.focus(false);
+      if (temporaryFocus) await ScrollAndroid.focus(false);
     }
   }
 
@@ -917,17 +1074,17 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _paste([Terminal? terminal]) async {
     try {
       final value = await _withClipboard(
-        () => Clipboard.getData(Clipboard.kTextPlain),
+        ScrollClipboard.readText,
       );
       if (!mounted) return;
-      if (value?.text case final text? when text.isNotEmpty) {
+      if (value case final text? when text.isNotEmpty) {
         _appendDraft(text);
         if (!_editorOpen) await _editDraft(terminal);
       } else {
         _notice('Буфер обмена пуст или недоступен. Импортируйте TXT/MD.');
       }
-    } on PlatformException catch (error) {
-      _notice(error.message ?? 'Буфер недоступен. Импортируйте TXT/MD.');
+    } catch (_) {
+      _notice('Буфер недоступен. Импортируйте TXT/MD.');
     }
   }
 
@@ -951,7 +1108,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<void> _import() async {
     if (widget.overlay) {
-      await FlutterOverlayWindow.shareData({'scroll': 'import'});
+      await _sendOverlay({'scroll': 'import'});
       return;
     }
     try {
@@ -1119,13 +1276,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (text == null) return false;
     _clipboardBusy = true;
     try {
-      await _withClipboard(() async {
-        await Clipboard.setData(ClipboardData(text: text));
-        final copy = await Clipboard.getData(Clipboard.kTextPlain);
-        if (copy?.text != text) {
-          throw const FormatException('Запись фрагмента не подтверждена.');
-        }
-      });
+      await ScrollClipboard.writeText(text);
       if (mounted) {
         setState(() => _fragment = index);
         if (index + 1 == _fragments?.length) {
@@ -1155,7 +1306,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       );
       await report.write(file);
       if (widget.overlay) {
-        await FlutterOverlayWindow.shareData({'scroll': 'export', 'path': file.path, 'share': share});
+        await _sendOverlay({'scroll': 'export', 'path': file.path, 'share': share});
       } else {
         await ScrollAndroid.exportFile(file, share: share);
         if (!share) await file.delete();
@@ -1173,6 +1324,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       return;
     }
     await _openMenuWindow();
+    if (!mounted) return;
     final action = await showMenu<String>(
       context: context,
       position: const RelativeRect.fromLTRB(12, 72, 12, 12),
@@ -1317,12 +1469,14 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         await Future<void>.delayed(const Duration(milliseconds: 250));
         if (!mounted || tab != _terminalTab.currentState) return;
       }
-      final text = await tab.captureHistory();
+      final text = await tab.captureHistory(start: -2000);
       if (!mounted || _terminalTab.currentState != tab) return;
       final history = _snapshot(text);
       _viewport.currentState?.clearSelection();
       setState(() {
         _history = history;
+        _historyStart = -2000;
+        _historyAtStart = historyLineCount(text) < historyPageSize;
         _liveMirror = null;
         _readingHistory = false;
       });
@@ -1338,6 +1492,33 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _olderHistory() => _pageHistory(true);
+  Future<void> _newerHistory() => _pageHistory(false);
+
+  Future<void> _pageHistory(bool older) async {
+    final tab = _terminalTab.currentState;
+    final previous = _history;
+    if (tab == null || previous == null || _readingHistory || tab.historyBusy || _selecting) return;
+    if (older && _historyAtStart) return;
+    if (!older && _historyStart == -2000) { _live(); return; }
+    setState(() => _readingHistory = true);
+    try {
+      final start = _historyStart + (older ? -2000 : 2000);
+      final page = await tab.captureHistory(start: start, end: start + 1999);
+      if (!mounted || _history != previous || tab != _terminalTab.currentState) return;
+      if (page.isEmpty) { setState(() => _historyAtStart = true); return; }
+      final snapshot = _snapshot(page);
+      setState(() { _historyStart = start; _historyAtStart = historyLineCount(page) < historyPageSize; _history = snapshot; });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (older) { _viewport.currentState?.toLive(); } else { _viewport.currentState?.toStart(); }
+      });
+    } catch (_) {
+      if (mounted) _notice('Не удалось загрузить страницу истории.');
+    } finally {
+      if (mounted) setState(() => _readingHistory = false);
+    }
+  }
+
   Terminal _snapshot(String text) {
     final snapshot = Terminal(maxLines: 32768);
     final live = _liveTerminal;
@@ -1350,7 +1531,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     // The SSH stream is the primary live view; a recent tmux capture is
     // only a watchdog fallback for output that didn't arrive via the stream.
     if (!mounted || _liveMirror == null || _selecting ||
-        _viewport.currentState?.followingLive == false) return;
+        _viewport.currentState?.followingLive == false) { return; }
     setState(() => _liveMirror = null);
     _lastCapture = null;
   }
@@ -1360,7 +1541,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (!mounted || !_expanded || _menuDepth != 0 || !_ready ||
         _history != null || _selecting || _pollingOutput || _readingHistory ||
         _prefs.tmux.isEmpty || tab == null || tab.historyBusy ||
-        _viewport.currentState?.followingLive == false) return;
+        _viewport.currentState?.followingLive == false) { return; }
     final lastOutput = tab.lastOutputAt;
     if (lastOutput != null && DateTime.now().difference(lastOutput) < const Duration(seconds: 5)) return;
     _pollingOutput = true;
@@ -1369,7 +1550,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       if (!mounted || tab != _terminalTab.currentState || !_ready || !_expanded ||
           _history != null || _selecting || _readingHistory || _menuDepth != 0 ||
           tab.lastOutputAt != lastOutput || _viewport.currentState?.followingLive == false ||
-          captured.isEmpty || captured == _lastCapture) return;
+          captured.isEmpty || captured == _lastCapture) { return; }
       _lastCapture = captured;
       setState(() => _liveMirror = _snapshot(captured));
     } catch (_) {
@@ -1391,10 +1572,37 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
+  Future<void> _recordNativeGeometry() async {
+    try {
+      final values = await ScrollClipboard.channel.invokeListMethod<int>('overlayGeometry');
+      if (values == null || values.length != 3) return;
+      ScrollDiag.event('OVERLAY_SCREEN_Y_PX', values[0]);
+      ScrollDiag.event('OVERLAY_HEIGHT_PX', values[1]);
+      ScrollDiag.event('STATUS_BAR_BOTTOM_PX', values[2]);
+    } catch (_) {
+      ScrollDiag.event('OVERLAY_GEOMETRY_UNAVAILABLE');
+    }
+  }
+
   Widget _chrome(Terminal? terminal) {
     _liveTerminal = terminal;
     final showStrip = widget.overlay && _floating && !_expanded && _menuDepth == 0;
     final hidePanel = showStrip;
+    if (widget.overlay && !hidePanel && _menuDepth == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_expanded || _menuDepth != 0) return;
+        final box = _headerKey.currentContext?.findRenderObject();
+        if (box is! RenderBox || !box.hasSize) return;
+        final y = box.localToGlobal(Offset.zero).dy.round();
+        final height = box.size.height.round();
+        final geometry = '$y:$height';
+        if (_lastHeaderGeometry == geometry) return;
+        _lastHeaderGeometry = geometry;
+        ScrollDiag.event('HEADER_LOCAL_Y_DP', y);
+        ScrollDiag.event('HEADER_HEIGHT_DP', height);
+        unawaited(_recordNativeGeometry());
+      });
+    }
     return Listener(
       onPointerDown: (event) { if (!hidePanel && _menuDepth == 0 && !_selecting && _swipePointer == null) { _swipePointer = event.pointer; _swipeStart = event.position; } else { _swipeStart = null; } },
       onPointerCancel: (event) { if (_swipePointer == event.pointer) { _swipePointer = null; _swipeStart = null; } },
@@ -1420,16 +1628,19 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               child: SafeArea(
                 // WindowManager already anchors the floating panel immediately
                 // below the status bar; do not apply a second top inset.
-                top: !_floating,
-                bottom: !_floating,
+                top: !widget.overlay && !_floating,
+                bottom: !widget.overlay && !_floating,
                 minimum: EdgeInsets.only(
-                  top: _floating ? 0 : MediaQuery.viewPaddingOf(context).top,
+                  top: widget.overlay || _floating ? 0 : MediaQuery.viewPaddingOf(context).top,
                 ),
                 child: Column(
                   children: [
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      child: Row(
+                      child: SizedBox(
+                        key: _headerKey,
+                        height: 24,
+                        child: Row(
                         children: [
                           _icon(
                             Icons.power_settings_new,
@@ -1457,6 +1668,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                           ),
                         ],
                       ),
+                      ),
                     ),
                     Expanded(
                       child: Row(
@@ -1470,8 +1682,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                     key: _viewport,
                                     terminal: _history ?? _liveMirror ?? terminal,
                                     resize:
-                                        !hidePanel && _menuDepth == 0 && !_gesturing && !_zooming,
+                                        _history == null && !hidePanel && _menuDepth == 0 && !_gesturing && !_zooming,
                                     fontSize: _prefs.fontSize,
+                                    onOlder: _history != null ? _olderHistory : _openHistory,
+                                    onNewer: _history != null ? _newerHistory : null,
                                     onZoom: (size) => setState(() {
                                       _zooming = true;
                                       _prefs.fontSize = size;
@@ -1582,7 +1796,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (!widget.overlay) {
-      return Scaffold(backgroundColor: Colors.transparent, body: Center(child: TextButton(onPressed: _launchOverlay, child: const Text('Запустить Свиток'))));
+      return const Scaffold(backgroundColor: Colors.transparent, body: SizedBox.shrink());
     }
     if (_preferences == null) {
       return Scaffold(backgroundColor: widget.overlay ? Colors.transparent : null, body: widget.overlay ? const SizedBox.shrink() : const Center(child: CircularProgressIndicator()));
@@ -1590,7 +1804,17 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     final session = _session;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: _floating && !widget.overlay
+      body: Stack(children: [
+        if (_backgroundProfile != null)
+          Offstage(child: ConnectScreen(
+            returnResult: true,
+            scrollTmux: _prefs.tmux,
+            autoProfile: _backgroundProfile,
+            ensureService: _ensureBackgroundService,
+            quiet: true,
+            onBackgroundResult: _backgroundResult,
+          )),
+        Positioned.fill(child: _floating && !widget.overlay
           ? const SizedBox.shrink()
           : session == null ? _chrome(null)
           : TerminalTab(
@@ -1603,7 +1827,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               onConnectionClosed: (reason) => _onClosed(session, reason),
               onConnectionError: (reason) =>
                   _onClosed(session, reason, error: true),
-            ),
+            )),
+      ]),
     );
   }
 }

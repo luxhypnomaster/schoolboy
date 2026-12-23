@@ -15,6 +15,11 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         private var lifecycleListenerRegistered = false
+        private var launchOwner: MainActivity? = null
+        private var activeActivity: MainActivity? = null
+        fun cancelOverlayOperation() {
+            activeActivity?.scrollChannel?.invokeMethod("overlayEmergencyClosed", null)
+        }
     }
     private var resumed = false
     private var pendingFileAction: (() -> Unit)? = null
@@ -70,10 +75,18 @@ class MainActivity : FlutterFragmentActivity() {
         MediaStoreSaver.register(messenger, this)
         val channel = MethodChannel(messenger, "schoolboy/scroll")
         scrollChannel = channel
+        activeActivity = this
         scrollFiles = ScrollFiles(this, channel).also { it.receive(intent) }
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "claimLaunch" -> {
+                        if (launchOwner != null) result.success(false) else {
+                            launchOwner = this
+                            result.success(true)
+                        }
+                    }
+                    "releaseLaunch" -> { if (launchOwner === this) launchOwner = null; result.success(true) }
                     "import" -> withVisibleActivity(result) { checkNotNull(scrollFiles).importFile(result) }
                     "export" -> withVisibleActivity(result) { checkNotNull(scrollFiles).exportFile(
                         checkNotNull(call.argument<String>("path")),
@@ -96,6 +109,9 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Intent.ACTION_SEND) scrollFiles?.receive(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            scrollChannel?.invokeMethod("showScroll", null)
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -105,6 +121,8 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onDestroy() {
         ScrollDiagnostics.record(this, "ACTIVITY_DESTROY")
+        if (launchOwner === this) launchOwner = null
+        if (activeActivity === this) activeActivity = null
         scrollChannel?.setMethodCallHandler(null)
         scrollFiles?.close()
         super.onDestroy()

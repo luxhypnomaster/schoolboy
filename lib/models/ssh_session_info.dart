@@ -4,6 +4,7 @@ import '../services/connection_storage.dart';
 
 class SshSessionInfo {
   final String sessionId;
+  final String? logicalSessionId;
   final String host;
   final int port;
   final String username;
@@ -15,6 +16,7 @@ class SshSessionInfo {
 
   const SshSessionInfo({
     required this.sessionId,
+    this.logicalSessionId,
     required this.host,
     required this.port,
     required this.username,
@@ -27,6 +29,7 @@ class SshSessionInfo {
 
   Map<String, dynamic> toJson() => {
         'sessionId': sessionId,
+        if (logicalSessionId != null) 'logicalSessionId': logicalSessionId,
         'host': host,
         'port': port,
         'username': username,
@@ -38,6 +41,7 @@ class SshSessionInfo {
 
   factory SshSessionInfo.fromJson(Map<String, dynamic> json) => SshSessionInfo(
         sessionId: json['sessionId'] as String,
+        logicalSessionId: json['logicalSessionId'] as String?,
         host: json['host'] as String? ?? 'localhost',
         port: json['port'] as int,
         username: json['username'] as String,

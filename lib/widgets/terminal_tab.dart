@@ -178,7 +178,7 @@ class TerminalTabState extends State<TerminalTab>
     }
   }
 
-  Future<String> captureHistory({bool recent = false}) async {
+  Future<String> captureHistory({bool recent = false, int? start, int? end}) async {
     if (!_isAndroid || !ownsShell || _historyWaiting != null) {
       throw StateError('История tmux недоступна.');
     }
@@ -186,7 +186,7 @@ class TerminalTabState extends State<TerminalTab>
     _historyWaiting = result;
     _historyBytes = BytesBuilder(copy: false);
     _sendOwned(HistoryCommand(
-      widget.session.sessionId, ++_historyRequest, recent: recent,
+      widget.session.sessionId, ++_historyRequest, recent: recent, start: start, end: end,
     ));
     try {
       return await result.future.timeout(const Duration(seconds: 20));
