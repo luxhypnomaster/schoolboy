@@ -633,7 +633,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _connectSaved() async {
-    if (_profile == null || _profileRoute || _backgroundProfile != null ||
+    if (_prefs.disconnected || _profile == null || _profileRoute || _backgroundProfile != null ||
         _connecting || _ready || !mounted) return;
     setState(() {
       _connecting = true;
@@ -644,6 +644,15 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   void _backgroundResult(SshSessionInfo? result) {
     if (!mounted || _backgroundProfile == null) return;
     setState(() => _backgroundProfile = null);
+    if (_prefs.disconnected) {
+      // An explicit power-off wins over a late successful connection.
+      if (result != null) {
+        FlutterForegroundTask.sendDataToTask(
+          DisconnectCommand(sessionId: result.sessionId).encode(),
+        );
+      }
+      return;
+    }
     if (result != null) {
       _accept(result);
     } else {
@@ -763,6 +772,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _power() async {
+    if (_backgroundProfile != null && _prefs.disconnected) {
+      _notice('Ожидается завершение предыдущей попытки подключения.');
+      return;
+    }
     if (_ready || _connecting || _retry != null) {
       _retry?.cancel();
       if (_session case final active?) {
