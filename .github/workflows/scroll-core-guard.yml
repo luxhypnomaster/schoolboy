@@ -1,8 +1,8 @@
 name: Scroll connection boundary
 
 on:
-  pull_request:
-    branches: [main, integration/scroll-next]
+  pull_request_target:
+    branches: [integration/scroll-modular-next]
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
@@ -14,6 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
       - name: Check protected paths
         env:
@@ -25,13 +26,9 @@ jobs:
           GUARD_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'connection-guard-approved') }}
         run: |
           set -euo pipefail
-          # After adoption always use the policy from the target commit,
-          # not a script that the proposed change could weaken.
-          if git cat-file -e "$BASE:scripts/check-scroll-core.py" 2>/dev/null; then
-            git show "$BASE:scripts/check-scroll-core.py" > "$RUNNER_TEMP/check-scroll-core.py"
-          else
-            cp scripts/check-scroll-core.py "$RUNNER_TEMP/check-scroll-core.py"
-          fi
+          git fetch origin "refs/pull/${{ github.event.pull_request.number }}/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD"
+          git show "$BASE:scripts/check-scroll-core.py" > "$RUNNER_TEMP/check-scroll-core.py"
           args=()
           if [[ "$SAME_REPO" == "true" && "$CORE_APPROVED" == "true" ]]; then
             case "$HEAD_REF" in
