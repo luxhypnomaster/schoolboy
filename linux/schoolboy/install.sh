@@ -22,8 +22,12 @@ getent passwd schoolboy >/dev/null
 sudo -u schoolboy -H -- bash -c '
   set -e
   conf="$HOME/.tmux.conf"
-  if ! grep -Eq "^[[:space:]]*set(-option)?[[:space:]].*history-limit" "$conf" 2>/dev/null; then
-    printf "\n# Schoolboy scroll history (new panes)\nset-option -g history-limit 1000000\n" >> "$conf"
+  xdg="${XDG_CONFIG_HOME:-$HOME/.config}/tmux/tmux.conf"
+  if [[ ! -f "$conf" && -f "$xdg" ]]; then conf="$xdg"; fi
+  # A conditional default preserves larger user limits, including after restart.
+  rule="if-shell -F \"#{<:#{history-limit},1000000}\" \"set-option -g history-limit 1000000\""
+  if ! grep -Fxq "$rule" "$conf" 2>/dev/null; then
+    printf "\n# Schoolboy minimum history for new panes\n%s\n" "$rule" >> "$conf"
   fi
   if tmux show-options -gv history-limit >/dev/null 2>&1; then
     limit=$(tmux show-options -gv history-limit)
