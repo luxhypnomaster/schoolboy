@@ -62,6 +62,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   bool _ready = false;
   bool _connecting = false;
   bool _profileRoute = false;
+  SavedConnection? _backgroundProfile;
   bool _floating = false;
   bool _expanded = true;
   bool _gesturing = false;
@@ -583,7 +584,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _connections() async {
-    if (_profileRoute || !mounted) return;
+    if (_profileRoute || _backgroundProfile != null || !mounted) return;
     _profileRoute = true;
     try {
       await _openMenuWindow();
@@ -632,45 +633,23 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _connectSaved() async {
-    if (_profile == null ||
-        _profileRoute ||
-        _connecting ||
-        _ready ||
-        !mounted) {
-      return;
-    }
-    _profileRoute = true;
-    setState(() => _connecting = true);
-    try {
-      await _openMenuWindow();
-      if (!mounted) return;
-      final result = await Navigator.of(context).push<SshSessionInfo>(
-        PageRouteBuilder(
-          transitionDuration: Duration.zero,
-          reverseTransitionDuration: Duration.zero,
-          opaque: true,
-          pageBuilder: (_, _, _) => ConnectScreen(
-            returnResult: true,
-            scrollTmux: _prefs.tmux,
-            autoProfile: _profile,
-            ensureService: _ensureServiceInActivity,
-            quiet: true,
-          ),
-        ),
-      );
-      if (!mounted) return;
-      if (result != null) {
-        _accept(result);
-      } else {
-        setState(() => _connecting = false);
-        _notice(
-          'Повторное подключение не удалось. Откройте «Подключения» для диагностики.',
-        );
-        _scheduleRetry();
-      }
-    } finally {
-      _profileRoute = false;
-      await _closeMenuWindow();
+    if (_profile == null || _profileRoute || _backgroundProfile != null ||
+        _connecting || _ready || !mounted) return;
+    setState(() {
+      _connecting = true;
+      _backgroundProfile = _profile;
+    });
+  }
+
+  void _backgroundResult(SshSessionInfo? result) {
+    if (!mounted || _backgroundProfile == null) return;
+    setState(() => _backgroundProfile = null);
+    if (result != null) {
+      _accept(result);
+    } else {
+      setState(() => _connecting = false);
+      _notice('Повторное подключение не удалось. Откройте «Подключения» для диагностики.');
+      _scheduleRetry();
     }
   }
 
@@ -1655,7 +1634,17 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     final session = _session;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: _floating && !widget.overlay
+      body: Stack(children: [
+        if (_backgroundProfile != null)
+          Offstage(child: ConnectScreen(
+            returnResult: true,
+            scrollTmux: _prefs.tmux,
+            autoProfile: _backgroundProfile,
+            ensureService: _ensureServiceInActivity,
+            quiet: true,
+            onBackgroundResult: _backgroundResult,
+          )),
+        Positioned.fill(child: _floating && !widget.overlay
           ? const SizedBox.shrink()
           : session == null ? _chrome(null)
           : TerminalTab(
@@ -1668,7 +1657,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               onConnectionClosed: (reason) => _onClosed(session, reason),
               onConnectionError: (reason) =>
                   _onClosed(session, reason, error: true),
-            ),
+            )),
+      ]),
     );
   }
 }
