@@ -40,10 +40,52 @@ wire=${1:-/usr/local/bin/schoolboy-pair-wire}
 [[ -x $wire ]] || { echo "R7 pair-wire required" >&2; exit 1; }
 [[ $wire == /usr/local/bin/schoolboy-pair-wire ]] || { echo "Install R7 pair-wire at its standard path first" >&2; exit 1; }
 install -d -o student -g "$(id -gn student)" -m 700 "$home/.config/student/iroh"
-install -m 755 "$src/student-lifecycle.sh" /usr/local/bin/student
-install -m 755 "$src/student-pair" /usr/local/bin/student-pair
-install -m 644 "$src/student.desktop" /usr/share/applications/student.desktop
-install -m 644 "$src/student-iroh.service" /etc/systemd/system/student-iroh.service
+# Transaction covers launcher files and service state, not persistent agent data.
+backup=$(mktemp -d /var/tmp/student-install.XXXXXXXX)
+chmod 700 "$backup"
+targets=(/usr/local/bin/student /usr/local/bin/student-pair /usr/share/applications/student.desktop /etc/systemd/system/student-iroh.service)
+sources=(student-lifecycle.sh student-pair student.desktop student-iroh.service)
+was_active=0
+was_enabled=0
+systemctl is-active --quiet student-iroh.service && was_active=1
+systemctl is-enabled --quiet student-iroh.service && was_enabled=1
+for i in "${!targets[@]}"; do
+  if [[ -e "${targets[i]}" || -L "${targets[i]}" ]]; then
+    cp -a -- "${targets[i]}" "$backup/$i"
+  fi
+done
+rollback() {
+  local rc=$?
+  trap - EXIT
+  if (( rc != 0 )); then
+    set +e
+    systemctl stop student-iroh.service
+    systemctl disable student-iroh.service
+    for i in "${!targets[@]}"; do
+      rm -f -- "${targets[i]}"
+      if [[ -e "$backup/$i" || -L "$backup/$i" ]]; then
+        cp -a -- "$backup/$i" "${targets[i]}"
+      fi
+    done
+    systemctl daemon-reload
+    (( was_enabled == 0 )) || systemctl enable student-iroh.service
+    (( was_active == 0 )) || systemctl start student-iroh.service
+    echo "Installation failed; rollback attempted. Backup: $backup" >&2
+  else
+    rm -rf -- "$backup"
+  fi
+  if [[ -n ${model_file:-} ]]; then rm -f -- "$model_file"; fi
+  exit "$rc"
+}
+trap rollback EXIT
+for i in "${!targets[@]}"; do
+  mode=644
+  (( i > 1 )) || mode=755
+  install -m "$mode" "$src/${sources[i]}" "${targets[i]}"
+done
 systemctl daemon-reload
-systemctl enable --now student-iroh.service
+systemctl enable student-iroh.service
+systemctl restart student-iroh.service
+systemctl is-active --quiet student-iroh.service
+sudo -u student -H /usr/local/bin/student-pair --diagnose
 echo "Student installed; run student as the student account."
