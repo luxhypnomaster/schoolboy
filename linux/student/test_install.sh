@@ -44,6 +44,12 @@ test -f "$MOCK_STATE/enabled"
 cmp "$tmp/package/student-lifecycle.sh" /usr/local/bin/student
 echo '{"preserve":true}' | cmp - /home/student/.pi/agent/models.json
 bash "$tmp/package/install.sh"
+# Exercise the real launcher from a non-student desktop account.
+useradd -m -s /bin/bash student-test-operator
+printf 'student-test-operator ALL=(student) NOPASSWD: /usr/local/bin/student --agent-status\n' > /etc/sudoers.d/student-test-operator
+chmod 440 /etc/sudoers.d/student-test-operator
+visudo -cf /etc/sudoers.d/student-test-operator
+sudo -u student-test-operator -H /usr/local/bin/student status
 cp /usr/local/bin/student "$tmp/previous"
 echo '# new revision' >> "$tmp/package/student-lifecycle.sh"
 touch "$MOCK_STATE/fail"
