@@ -25,6 +25,7 @@ import 'android_bridge.dart';
 import 'ansi_palette.dart';
 import 'edge_handle.dart';
 import 'history.dart';
+import 'history_page.dart';
 import 'preferences.dart';
 import 'terminal_view.dart';
 import 'text_buffer.dart';
@@ -1354,7 +1355,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       setState(() {
         _history = history;
         _historyStart = -2000;
-        _historyAtStart = text.split('\n').length <= 2000;
+        _historyAtStart = historyLineCount(text) < historyPageSize;
         _liveMirror = null;
         _readingHistory = false;
       });
@@ -1386,7 +1387,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       if (!mounted || _history != previous || tab != _terminalTab.currentState) return;
       if (page.isEmpty) { setState(() => _historyAtStart = true); return; }
       final snapshot = _snapshot(page);
-      setState(() { _historyStart = start; _historyAtStart = page.split('\n').length <= 2000; _history = snapshot; });
+      setState(() { _historyStart = start; _historyAtStart = historyLineCount(page) < historyPageSize; _history = snapshot; });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (older) { _viewport.currentState?.toLive(); } else { _viewport.currentState?.toStart(); }
       });

@@ -6,7 +6,12 @@ String historyPageCommand(String buffer, int start, int? end) {
     throw ArgumentError('invalid history page');
   }
   final skip = end == null ? 0 : -end - 1;
-  // awk counts every line, including blank lines. No overlapping pages.
-  return "tmux show-buffer -b $buffer | awk -v first=${-start} -v skip=$skip "
-      "'{a[NR]=\$0} END {for(i=NR-first+1;i<=NR-skip;i++) if(i>0) print a[i]}'";
+  // tail and head stream the snapshot with bounded page output.
+  return "tmux show-buffer -b $buffer | tail -n ${-start}"
+      "${skip == 0 ? '' : ' | head -n -$skip'}";
 }
+
+int historyLineCount(String text) =>
+    text.isEmpty ? 0 : '\n'.allMatches(text).length +
+        (text.endsWith('\n') ? 0 : 1);
+
