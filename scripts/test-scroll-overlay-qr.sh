@@ -72,6 +72,8 @@ wait_camera() {
 adb shell am force-stop "$app"
 adb shell rm -f /sdcard/Download/SKL-DIAG.txt
 adb shell pm grant "$app" android.permission.CAMERA
+adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
+adb shell wm dismiss-keyguard
 adb shell am start -W -n "$launcher"
 wait_event OVERLAY_ACTIVATED 1
 adb shell am start -W -n "$launcher"
