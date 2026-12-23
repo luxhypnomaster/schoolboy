@@ -99,6 +99,7 @@ class ConnectScreen extends StatefulWidget {
 }
 
 class _ConnectScreenState extends State<ConnectScreen> {
+  VoidCallback? _cancelBackgroundWait;
   final _targetController = TextEditingController();
   late final _tmux = TextEditingController(text: widget.scrollTmux ?? '');
   ConnectionType _connectionType = ConnectionType.iroh;
@@ -333,6 +334,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   @override
   void dispose() {
+    _cancelBackgroundWait?.call();
     _targetController.dispose();
     _tmux.dispose();
     super.dispose();
@@ -520,7 +522,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
           } catch (_) {}
         }
 
+        if (!mounted) return;
         FlutterForegroundTask.addTaskDataCallback(onData);
+        if (widget.onBackgroundResult != null) {
+          _cancelBackgroundWait = () {
+            FlutterForegroundTask.removeTaskDataCallback(onData);
+            if (!completer.isCompleted) completer.completeError(StateError('Background UI disposed'));
+          };
+        }
         FlutterForegroundTask.sendDataToTask(
           ConnectCommand(
             connectionType: connectionType,
@@ -544,8 +553,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
         final SshSessionInfo sessionInfo;
         try {
-          sessionInfo = await completer.future.timeout(const Duration(seconds: 22));
+          sessionInfo = widget.onBackgroundResult != null
+              ? await completer.future
+              : await completer.future.timeout(const Duration(seconds: 22));
         } finally {
+          _cancelBackgroundWait = null;
           FlutterForegroundTask.removeTaskDataCallback(onData);
         }
         if (tmuxName != null) widget.onTmuxChanged?.call(tmuxName);
