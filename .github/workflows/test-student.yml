@@ -1,0 +1,14 @@
+name: Student checks
+on:
+  push:
+    branches: [feat/student-launcher-01]
+  workflow_dispatch:
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n linux/student/install.sh linux/student/student-lifecycle.sh
+      - run: bash -n linux/student/student-lifecycle.sh
+      - run: python3 -m py_compile linux/student/student-pair
+      - run: python3 linux/student/test_pair.py
