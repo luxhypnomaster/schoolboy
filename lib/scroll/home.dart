@@ -79,6 +79,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Completer<String?>? _qrWaiting;
   String? _qrRequest;
   bool _scannerRunning = false;
+  Completer<void>? _qrAccepted;
+  String? _scannerRequest;
+  Route<String>? _scannerRoute;
   String? _activationInFlight;
   String? _activationDone;
   bool _overlayOwnsPreferences = false;
@@ -219,35 +222,65 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       await _sendOverlay({'scroll': 'activated', 'transaction': transaction});
       } finally { _activationInFlight = null; }
     } else if (!widget.overlay && (message['scroll'] == 'scanQr' || message['scroll'] == 'bootstrapService')) {
-      if (_scannerRunning) return;
-      _scannerRunning = true;
       final request = message['request'];
+      if (request is! String) return;
+      if (_scannerRunning) {
+        if (_scannerRequest != request) {
+          await _sendOverlay({'scroll': 'qrResult', 'request': request,
+            'error': 'Другая системная операция уже выполняется.'});
+        }
+        return;
+      }
+      _scannerRunning = true;
+      _scannerRequest = request;
+      ScrollDiag.event('QR_REQUEST_RECEIVED');
       String? value;
       String? error;
       try {
+        await _sendOverlay({'scroll': 'qrAccepted', 'request': request});
         await ScrollAndroid.foreground();
+        if (_scannerRequest != request) return;
+        ScrollDiag.event('QR_ACTIVITY_READY');
         // Android may refuse a background Activity launch when no overlay
         // is visible. Hide only AFTER the Activity actually resumes.
         await ScrollAndroid.visible(false);
         if (message['scroll'] == 'bootstrapService') {
           await ensureScrollServiceStarted(activityAttached: true);
         } else if (mounted) {
-          value = await Navigator.of(context).push<String>(
-            MaterialPageRoute(builder: (_) => const QrScannerScreen()),
-          );
+          final route = MaterialPageRoute<String>(builder: (_) => const QrScannerScreen());
+          _scannerRoute = route;
+          ScrollDiag.event('QR_ROUTE_PUSH');
+          value = await Navigator.of(context).push<String>(route);
         }
       } catch (e) {
         error = e.toString();
+        ScrollDiag.event('QR_ACTIVITY_ERROR');
       } finally {
+        _scannerRoute = null;
         try { await ScrollAndroid.background(); } catch (_) {}
         _scannerRunning = false;
+        _scannerRequest = null;
+        ScrollDiag.event('QR_ACTIVITY_FINISHED');
         await _sendOverlay({
           'scroll': 'qrResult', 'request': request, 'value': value, 'error': error,
         });
       }
+    } else if (!widget.overlay && message['scroll'] == 'qrCancel') {
+      if (message['request'] == _scannerRequest) {
+        final route = _scannerRoute;
+        if (route != null && route.isActive) route.navigator?.removeRoute(route);
+        ScrollDiag.event('QR_CANCEL_RECEIVED');
+      }
+    } else if (widget.overlay && message['scroll'] == 'qrAccepted') {
+      final accepted = _qrAccepted;
+      if (message['request'] == _qrRequest && accepted != null && !accepted.isCompleted) {
+        accepted.complete();
+      }
     } else if (widget.overlay && message['scroll'] == 'qrResult') {
       final waiting = _qrWaiting;
       if (message['request'] == _qrRequest && waiting != null && !waiting.isCompleted) {
+        final accepted = _qrAccepted;
+        if (accepted != null && !accepted.isCompleted) accepted.complete();
         final error = message['error'];
         if (error != null) {
           waiting.completeError(StateError(error.toString()));
@@ -562,14 +595,24 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<String?> _activityOperation(String operation) async {
-    if (_qrWaiting != null) return null;
+    if (_qrWaiting != null) throw StateError('Системная операция уже выполняется.');
     final waiting = _qrWaiting = Completer<String?>();
+    final accepted = _qrAccepted = Completer<void>();
     final request = _qrRequest = DateTime.now().microsecondsSinceEpoch.toString();
     try {
       await ScrollAndroid.focus(false);
-      await _sendOverlay({'scroll': operation, 'request': request});
-      return await waiting.future.timeout(const Duration(minutes: 3));
+      ScrollDiag.event('QR_REQUEST_SENT');
+      final result = waiting.future.timeout(const Duration(minutes: 3));
+      final ack = accepted.future.timeout(const Duration(seconds: 10));
+      unawaited(_sendOverlay({'scroll': operation, 'request': request}));
+      final values = await Future.wait<Object?>([ack, result], eagerError: true);
+      return values[1] as String?;
+    } on TimeoutException {
+      ScrollDiag.event('QR_REQUEST_TIMEOUT');
+      await _sendOverlay({'scroll': 'qrCancel', 'request': request});
+      throw StateError('Сканер не ответил. Повторите запуск.');
     } finally {
+      _qrAccepted = null;
       _qrWaiting = null;
       _qrRequest = null;
       if (mounted) {
