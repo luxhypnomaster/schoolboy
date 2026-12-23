@@ -7,7 +7,8 @@ String historyPageCommand(String buffer, int start, int? end) {
   }
   final skip = end == null ? 0 : -end - 1;
   // tail and head stream the snapshot with bounded page output.
-  return "tmux show-buffer -b $buffer | tail -n ${-start}"
+  return "tmux list-buffers -F '#{buffer_name}' | grep -Fxq $buffer && "
+      "tmux show-buffer -b $buffer | tail -n ${-start}"
       "${skip == 0 ? '' : ' | head -n -$skip'}";
 }
 
