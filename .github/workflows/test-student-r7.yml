@@ -23,6 +23,8 @@ jobs:
           for f in student install.sh install-universal.sh; do bash -n "$f"; done
       - name: Behavioral lifecycle
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash linux/student/test-lifecycle.sh
+      - name: Reinstall and identity preservation
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash linux/student/test-reinstall.sh
       - name: Package integrity
         run: |
           cd linux/student
