@@ -115,11 +115,23 @@ case "${1:-}" in
     esac
     exit
     ;;
-  start|stop|restart|status|unload)
+  enter|start|stop|restart|status|unload)
     as_student "$bindir/student" "--agent-$1"
     exit
     ;;
-  '') printf 'Student launcher R1 — development only\n'; exit 2 ;;
+  '') 
+    printf '1. Войти\n2. Статус\n3. Перезапуск\n4. QR\n5. Остановить\n6. Выгрузить\n0. Выход\n'
+    read -r choice
+    case "$choice" in
+      1) exec "$0" enter ;;
+      2) exec "$0" status ;;
+      3) exec "$0" restart ;;
+      4) as_student "$bindir/student-pair" ;;
+      5) exec "$0" stop ;;
+      6) exec "$0" unload ;;
+      0) exit 0 ;;
+      *) exit 2 ;;
+    esac ;;
   *) printf 'Использование: student [start|stop|restart|status|unload]\n' >&2; exit 2 ;;
 esac
 
