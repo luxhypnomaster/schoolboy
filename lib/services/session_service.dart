@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:iroh_ssh_app/models/connection_type.dart';
 import 'package:iroh_ssh_app/services/background_session.dart';
@@ -476,7 +477,12 @@ class SshSessionService extends TaskHandler {
 
   @override
   void onNotificationButtonPressed(String id) {
-    if (id == 'disconnect_all') {
+    if (id == 'close_overlay') {
+      const MethodChannel('schoolboy/emergency_overlay').invokeMethod<bool>('close').catchError((Object error) {
+        ScrollDiag.event('WINDOW_EMERGENCY_CLOSE_ERROR');
+        return false;
+      });
+    } else if (id == 'disconnect_all') {
       _disconnectAllAndStop();
     }
   }
