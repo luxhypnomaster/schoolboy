@@ -22,6 +22,9 @@ class MainActivity : FlutterFragmentActivity() {
         private var launchOwner: MainActivity? = null
         private var activeActivity: MainActivity? = null
         internal fun hasActivity(): Boolean = activeActivity != null
+        internal fun restoreOverlayMessenger() {
+            activeActivity?.overlayMessenger?.let { WindowSetup.getInstance().setMessenger(it) }
+        }
         fun cancelOverlayOperation() {
             activeActivity?.scrollChannel?.invokeMethod("overlayEmergencyClosed", null)
         }
@@ -70,14 +73,13 @@ class MainActivity : FlutterFragmentActivity() {
 
     private var scrollFiles: ScrollFiles? = null
     private var scrollChannel: MethodChannel? = null
+    private var overlayMessenger: BasicMessageChannel<Any>? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        // The pinned plugin registers on both engines and overwrites its static
-        // messenger. OverlayService must forward messages to this Activity.
-        WindowSetup.getInstance().setMessenger(
-            BasicMessageChannel<Any>(messenger, OVERLAY_MESSAGE_CHANNEL, JSONMessageCodec.INSTANCE)
+        overlayMessenger = BasicMessageChannel(
+            messenger, OVERLAY_MESSAGE_CHANNEL, JSONMessageCodec.INSTANCE
         )
         ScrollDiagnostics.record(this, "ACTIVITY_ENGINE_CREATE")
         ScrollDiagnostics.register(messenger, this)
@@ -86,6 +88,9 @@ class MainActivity : FlutterFragmentActivity() {
         val channel = MethodChannel(messenger, "schoolboy/scroll")
         scrollChannel = channel
         activeActivity = this
+        // The overlay engine also registers the pinned plugin. Point its shared
+        // reply channel at the Activity after both engines have registered.
+        restoreOverlayMessenger()
         scrollFiles = ScrollFiles(this, channel).also { it.receive(intent) }
         channel.setMethodCallHandler { call, result ->
             try {

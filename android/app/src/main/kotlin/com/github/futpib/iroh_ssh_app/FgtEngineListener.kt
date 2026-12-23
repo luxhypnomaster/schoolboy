@@ -4,22 +4,26 @@ import android.content.Context
 import io.github.futpib.openkeychain_ssh.OpenKeychainBridge
 import com.pravera.flutter_foreground_task.FlutterForegroundTaskLifecycleListener
 import com.pravera.flutter_foreground_task.FlutterForegroundTaskStarter
+import flutter.overlay.window.flutter_overlay_window.FlutterOverlayWindowPlugin
 import io.flutter.embedding.engine.FlutterEngine
 
 /**
  * Registers our platform channels on the foreground-service's FlutterEngine the
  * moment it's created, so the background isolate (which runs the SFTP transfers)
  * can drive the progress notifications and publish downloads via MediaStore —
- * without any of it touching the UI isolate. flutter_foreground_task does not
- * run GeneratedPluginRegistrant on the service engine, so this hook is how the
- * channels become reachable there.
+ * without any of it touching the UI isolate.
  */
 class FgtEngineListener(context: Context) : FlutterForegroundTaskLifecycleListener {
     private val appContext = context.applicationContext
     private var openKeychainMessenger: io.flutter.plugin.common.BinaryMessenger? = null
 
     override fun onEngineCreate(flutterEngine: FlutterEngine?) {
-        val messenger = flutterEngine?.dartExecutor?.binaryMessenger ?: return
+        val engine = flutterEngine ?: return
+        // This headless engine never draws the overlay. Its automatic plugin
+        // registration must not take over the Activity's overlay messenger.
+        engine.plugins.remove(FlutterOverlayWindowPlugin::class.java)
+        MainActivity.restoreOverlayMessenger()
+        val messenger = engine.dartExecutor.binaryMessenger
         ScrollDiagnostics.record(appContext, "SERVICE_ENGINE_CREATE")
         ScrollDiagnostics.register(messenger, appContext)
         MediaStoreSaver.register(messenger, appContext)
