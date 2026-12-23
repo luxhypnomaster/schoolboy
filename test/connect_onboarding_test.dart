@@ -127,7 +127,7 @@ void main() {
         scanQr: () async {
           calls++;
           if (calls == 1) throw StateError('camera unavailable');
-          return 'student@'+ List.filled(64, 'a').join();
+          return 'student@${List.filled(64, 'a').join()}';
         },
       )));
       await tester.pumpAndSettle();
@@ -139,7 +139,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(calls, 2);
       final field = tester.widget<TextField>(find.byType(TextField).first);
-      expect(field.controller!.text, 'student@'+ List.filled(64, 'a').join());
+      expect(field.controller!.text, 'student@${List.filled(64, 'a').join()}');
     } finally {
       SettingsStorage.instance.cache = null;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null);
