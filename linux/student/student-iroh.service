@@ -1,0 +1,13 @@
+[Unit]
+Description=Student independent Iroh SSH endpoint
+After=network-online.target ssh.service
+
+[Service]
+User=student
+Environment=HOME=/home/student
+ExecStart=/home/student/.local/bin/iroh-ssh server --persist --ssh-port 22 --key-dir /home/student/.config/student/iroh
+Restart=on-failure
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
