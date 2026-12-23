@@ -238,7 +238,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   Future<void> _openSettings() async {
     await Navigator.of(context)
-        .push<void>(MaterialPageRoute(builder: (_) => SettingsScreen(upstreamUpdates: widget.scrollTmux == null)));
+        .push<void>(MaterialPageRoute(builder: (_) => SettingsScreen(upstreamUpdates: widget.scrollTmux == null, scanQr: widget.scanQr)));
     await _loadIdentityOptions();
   }
 
@@ -1035,6 +1035,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 ),
                 if (_overrideRelays)
                   NetworkSettingsEditor(
+                    scanQr: widget.scanQr,
                     value: NetworkSettings(
                       useDefaultRelays: _useDefaultRelays,
                       customRelayUrls: _customRelayUrls,

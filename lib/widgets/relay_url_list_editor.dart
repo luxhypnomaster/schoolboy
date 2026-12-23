@@ -20,13 +20,15 @@ String? validateRelayUrl(String url) {
 }
 
 class RelayUrlListEditor extends StatefulWidget {
+  final Future<String?> Function()? scanQr;
+
   final List<String> urls;
   final ValueChanged<List<String>> onChanged;
   final String label;
   final String helperText;
 
   const RelayUrlListEditor({
-    super.key,
+    super.key, this.scanQr,
     required this.urls,
     required this.onChanged,
     required this.label,
@@ -40,7 +42,7 @@ class RelayUrlListEditor extends StatefulWidget {
 class _RelayUrlListEditorState extends State<RelayUrlListEditor> {
   Future<void> _addUrl() async {
     final url = await _showAddDialog();
-    if (url == null) return;
+    if (!mounted || url == null) return;
 
     final updated = [...widget.urls, url];
     widget.onChanged(updated);
@@ -57,7 +59,7 @@ class _RelayUrlListEditorState extends State<RelayUrlListEditor> {
       initialValue: widget.urls[index],
       confirmLabel: 'Save',
     );
-    if (url == null) return;
+    if (!mounted || url == null) return;
 
     final updated = [...widget.urls];
     updated[index] = url;
@@ -90,18 +92,19 @@ class _RelayUrlListEditorState extends State<RelayUrlListEditor> {
               hintText: 'https://relay.example.com.',
               border: const OutlineInputBorder(),
               errorText: error,
-              suffixIcon: Platform.isAndroid
+              suffixIcon: Platform.isAndroid || widget.scanQr != null
                   ? IconButton(
                       icon: const Icon(Icons.qr_code_scanner),
                       tooltip: 'Scan QR code',
                       onPressed: () async {
-                        final result =
-                            await Navigator.of(ctx).push<String>(
+                        final result = widget.scanQr != null
+                            ? await widget.scanQr!()
+                            : await Navigator.of(ctx).push<String>(
                           MaterialPageRoute(
                             builder: (_) => const QrScannerScreen(),
                           ),
                         );
-                        if (result != null) {
+                        if (ctx.mounted && result != null) {
                           controller.text = result;
                         }
                       },
@@ -111,7 +114,7 @@ class _RelayUrlListEditorState extends State<RelayUrlListEditor> {
             style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
             autocorrect: false,
             enableSuggestions: false,
-            autofocus: true,
+            autofocus: false,
             onSubmitted: (value) {
               final err = validateRelayUrl(value);
               if (err != null) {

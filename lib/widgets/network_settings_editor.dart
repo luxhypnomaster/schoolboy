@@ -22,11 +22,13 @@ class NetworkSettings {
 }
 
 class NetworkSettingsEditor extends StatelessWidget {
+  final Future<String?> Function()? scanQr;
+
   final NetworkSettings value;
   final ValueChanged<NetworkSettings> onChanged;
 
   const NetworkSettingsEditor({
-    super.key,
+    super.key, this.scanQr,
     required this.value,
     required this.onChanged,
   });
@@ -47,6 +49,7 @@ class NetworkSettingsEditor extends StatelessWidget {
         const SizedBox(height: 16),
         RelayUrlListEditor(
           label: 'Custom relays',
+          scanQr: scanQr,
           helperText: value.useDefaultRelays
               ? 'Added alongside default relay servers.'
               : 'Replaces default relay servers.',

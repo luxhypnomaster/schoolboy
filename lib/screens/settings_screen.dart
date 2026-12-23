@@ -15,7 +15,9 @@ import 'package:iroh_ssh_app/widgets/network_settings_editor.dart';
 import 'package:iroh_ssh_app/widgets/update_settings.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, this.upstreamUpdates = true});
+  final Future<String?> Function()? scanQr;
+
+  const SettingsScreen({super.key, this.scanQr, this.upstreamUpdates = true});
 
   final bool upstreamUpdates;
 
@@ -485,12 +487,14 @@ class _SettingsScreenState extends State<SettingsScreen>
                   icon: const Icon(Icons.qr_code_scanner),
                   tooltip: 'Scan QR code',
                   onPressed: () async {
-                    final result = await Navigator.of(ctx).push<String>(
+                    final result = widget.scanQr != null
+                        ? await widget.scanQr!()
+                        : await Navigator.of(ctx).push<String>(
                       MaterialPageRoute(
                         builder: (_) => const QrScannerScreen(),
                       ),
                     );
-                    if (result != null) {
+                    if (ctx.mounted && result != null) {
                       controller.text = result;
                     }
                   },
@@ -722,6 +726,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: NetworkSettingsEditor(
+        scanQr: widget.scanQr,
         value: NetworkSettings(
           useDefaultRelays: _useDefaultRelays,
           customRelayUrls: _customRelayUrls,
