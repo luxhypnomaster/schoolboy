@@ -281,6 +281,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
     setState(() {
       _targetController.text = scanned.trim();
+      _error = null;
       _targetError = null;
       _identitySelectionEdited = false;
       _selectIdentitiesForTarget();
@@ -824,7 +825,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       tooltip: 'Paste target',
                       onPressed: _connecting ? null : _pasteTarget,
                     ),
-                    if (Platform.isAndroid)
+                    if (Platform.isAndroid || widget.scanQr != null)
                       IconButton(
                         icon: const Icon(Icons.qr_code_scanner),
                         tooltip: 'Scan QR code',
