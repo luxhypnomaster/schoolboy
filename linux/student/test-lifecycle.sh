@@ -15,6 +15,7 @@ printf '%s\n' "$@" >> "$HOME/pi-args"
 exec sleep 300
 PI
 chmod 755 /home/student/.pi/agent/bin/pi
+chown -R student:student /home/student/.pi
 as_student() { sudo -u student -H /usr/local/bin/student "$@"; }
 command -v tmux
 as_student --agent-start
