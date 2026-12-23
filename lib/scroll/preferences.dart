@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 class ScrollPreferences {
   String? target;
+  String? profileId;
   String? overlaySessionId;
   String? logicalSessionId;
   String tmux = '';
@@ -35,6 +36,7 @@ class ScrollPreferences {
     final value = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
     return result
       ..target = value['target'] as String?
+      ..profileId = value['profileId'] as String?
       ..overlaySessionId = value['overlaySessionId'] as String?
       ..logicalSessionId = value['logicalSessionId'] as String?
       ..tmux = value['tmux'] as String? ?? ''
@@ -57,6 +59,7 @@ class ScrollPreferences {
   Future<void> save() {
     final snapshot = jsonEncode({
       'target': target,
+      'profileId': profileId,
       'overlaySessionId': overlaySessionId,
       'logicalSessionId': logicalSessionId,
       'tmux': tmux,

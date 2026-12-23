@@ -400,7 +400,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       final profiles = await ConnectionStorage.instance.list();
       if (!mounted) return;
       final profile = profiles
-          .where((item) => item.target == preferences.target)
+          .where((item) => preferences.profileId != null
+              ? item.profileId == preferences.profileId
+              : item.target == preferences.target)
           .firstOrNull;
       // A timeout is not an empty session list (creating a second SSH
       // session here previously risked losing ownership of the live stream).
@@ -754,6 +756,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               .where((item) => item.target == result.displayName)
               .firstOrNull;
           _prefs.target = result.displayName;
+          _prefs.profileId = _profile?.profileId;
           _save();
         } else {
           _profile = null;
@@ -839,7 +842,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         return;
       }
       if (!mounted || _session?.sessionId != session.sessionId) return;
-      _prefs.tmux = profile.tmuxSession ?? _prefs.tmux;
+      _prefs.tmux = profile.tmuxSession ?? '';
+      _prefs.profileId = profile.profileId;
     }
     setState(() {
       _ready = true;
@@ -858,7 +862,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     final list = await ConnectionStorage.instance.list();
     if (!mounted || _session?.sessionId != session.sessionId) return;
     _profile = list
-        .where((item) => item.target == session.displayName)
+        .where((item) => _prefs.profileId != null
+            ? item.profileId == _prefs.profileId
+            : item.target == session.displayName)
         .firstOrNull;
   }
 

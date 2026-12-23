@@ -761,7 +761,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _overrideRelays = conn.overrideRelays;
       _useDefaultRelays = conn.useDefaultRelays;
       _customRelayUrls = List.of(conn.customRelayUrls);
-      if (conn.tmuxSession != null) _tmux.text = conn.tmuxSession!;
+      _tmux.text = conn.tmuxSession ?? '';
       _selectedIdentityIds = selectConnectionIdentities(
         type: conn.connectionType,
         target: conn.target,
@@ -778,7 +778,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       overrideRelays: conn.overrideRelays,
       useDefaultRelays: conn.useDefaultRelays,
       customRelayUrls: conn.customRelayUrls,
-      pairedProfile: conn.hostKey != null ? conn : null,
+      pairedProfile: conn,
     );
   }
 
