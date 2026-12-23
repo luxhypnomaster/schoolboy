@@ -56,6 +56,7 @@ Future<void> ensureScrollServiceStarted({required bool activityAttached}) async 
         notificationTitle: 'Свиток',
         notificationText: 'Connecting...',
         notificationButtons: [
+          NotificationButton(id: 'close_overlay', text: 'Закрыть шторку'),
           NotificationButton(id: 'disconnect_all', text: 'Disconnect all'),
         ],
         callback: startCallback,
