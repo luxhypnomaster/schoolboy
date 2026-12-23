@@ -30,6 +30,7 @@ class FgtEngineListener(context: Context) : FlutterForegroundTaskLifecycleListen
                 result.notImplemented()
             } else {
                 try {
+                    MainActivity.cancelOverlayOperation()
                     appContext.stopService(android.content.Intent(appContext,
                         flutter.overlay.window.flutter_overlay_window.OverlayService::class.java))
                     ScrollDiagnostics.record(appContext, "WINDOW_EMERGENCY_CLOSE")
