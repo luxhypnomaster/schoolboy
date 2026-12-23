@@ -75,6 +75,7 @@ class ConnectScreen extends StatefulWidget {
   final String? scrollTmux;
   final ValueChanged<String>? onTmuxChanged;
   final bool quiet;
+  final ValueChanged<SshSessionInfo?>? onBackgroundResult;
   final SshSessionInfo? reusableSession;
   final List<SshSessionInfo> existingSessions;
 
@@ -87,6 +88,7 @@ class ConnectScreen extends StatefulWidget {
     this.scrollTmux,
     this.onTmuxChanged,
     this.quiet = false,
+    this.onBackgroundResult,
     this.reusableSession,
     this.existingSessions = const [],
   });
@@ -119,9 +121,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _initialize() async {
-    await Future.wait([_loadConnections(), _loadIdentityOptions(), _initConnectionType()]);
-    final profile = widget.autoProfile;
-    if (mounted && profile != null) _onSavedConnectionTap(profile);
+    try {
+      await Future.wait([_loadConnections(), _loadIdentityOptions(), _initConnectionType()]);
+      final profile = widget.autoProfile;
+      if (mounted && profile != null) _onSavedConnectionTap(profile);
+    } catch (_) {
+      if (mounted && widget.onBackgroundResult != null) _finishBackground(null);
+      else rethrow;
+    }
   }
 
   Future<void> _initConnectionType() async {
@@ -331,6 +338,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
 
+  void _finishBackground(SshSessionInfo? result) {
+    final callback = widget.onBackgroundResult;
+    if (callback != null) {
+      callback(result);
+    } else {
+      Navigator.of(context).pop(result);
+    }
+  }
+
   Future<void> _connectTo(
     String target, {
     ConnectionType connectionType = ConnectionType.iroh,
@@ -347,7 +363,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         ? pairedProfile?.tmuxSession ?? _tmux.text.trim() : null;
     if (tmuxName != null && !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(tmuxName)) {
       if (widget.quiet) {
-        Navigator.of(context).pop();
+        _finishBackground(null);
       } else {
         setState(() => _error = 'Введите имя существующей сессии tmux.');
       }
@@ -372,6 +388,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
             _targetError = e.message.toString();
             _error = null;
           });
+          if (widget.onBackgroundResult != null) _finishBackground(null);
           return;
         }
         username = parsed.username;
@@ -397,7 +414,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     if (!newPairing && widget.returnResult && reusable != null && reusable.connectionType == connectionType
         && reusable.displayName == savedTarget && reusable.kind == kind
         && tmuxName == widget.scrollTmux) {
-      Navigator.of(context).pop(reusable);
+      _finishBackground(reusable);
       return;
     }
 
@@ -552,7 +569,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         if (!mounted) return;
 
         if (widget.returnResult) {
-          Navigator.of(context).pop(sessionInfo);
+          _finishBackground(sessionInfo);
         } else {
           Navigator.of(context).push(
             MaterialPageRoute(
@@ -607,7 +624,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         );
 
         if (widget.returnResult) {
-          Navigator.of(context).pop(sessionInfo);
+          _finishBackground(sessionInfo);
         } else {
           Navigator.of(context).push(
             MaterialPageRoute(
@@ -619,7 +636,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     } catch (e) {
       if (!mounted) return;
       if (widget.quiet) {
-        Navigator.of(context).pop();
+        _finishBackground(null);
       } else {
         setState(() => _error = e.toString());
       }
@@ -736,6 +753,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.onBackgroundResult != null) return const SizedBox.shrink();
     if (widget.quiet) {
       return const Scaffold(
         backgroundColor: Colors.transparent,
