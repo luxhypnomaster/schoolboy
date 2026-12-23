@@ -18,6 +18,20 @@ if (("${#missing[@]}")); then
 fi
 test -x ./schoolboy-pair-wire
 getent passwd schoolboy >/dev/null
+# Preserve existing configuration and running panes; new panes inherit this limit.
+sudo -u schoolboy -H -- bash -c '
+  set -e
+  conf="$HOME/.tmux.conf"
+  if ! grep -Eq "^[[:space:]]*set(-option)?[[:space:]].*history-limit" "$conf" 2>/dev/null; then
+    printf "\n# Schoolboy scroll history (new panes)\nset-option -g history-limit 1000000\n" >> "$conf"
+  fi
+  if tmux show-options -gv history-limit >/dev/null 2>&1; then
+    limit=$(tmux show-options -gv history-limit)
+    if [[ "$limit" =~ ^[0-9]+$ ]] && (( limit < 1000000 )); then
+      tmux set-option -g history-limit 1000000
+    fi
+  fi
+'
 
 install -d -m 755 /usr/local/libexec/schoolboy /usr/local/bin \
   /usr/local/share/applications /usr/local/share/icons/hicolor/512x512/apps

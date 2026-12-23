@@ -42,6 +42,8 @@ class ScrollHome extends StatefulWidget {
 }
 
 class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
+  final _headerKey = GlobalKey();
+  String? _lastHeaderGeometry;
   final _viewport = GlobalKey<ScrollTerminalState>();
   var _terminalTab = GlobalKey<TerminalTabState>();
   Terminal? _history;
@@ -1451,10 +1453,37 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
+  Future<void> _recordNativeGeometry() async {
+    try {
+      final values = await ScrollClipboard.channel.invokeListMethod<int>('overlayGeometry');
+      if (values == null || values.length != 3) return;
+      ScrollDiag.event('OVERLAY_SCREEN_Y_PX', values[0]);
+      ScrollDiag.event('OVERLAY_HEIGHT_PX', values[1]);
+      ScrollDiag.event('STATUS_BAR_BOTTOM_PX', values[2]);
+    } catch (_) {
+      ScrollDiag.event('OVERLAY_GEOMETRY_UNAVAILABLE');
+    }
+  }
+
   Widget _chrome(Terminal? terminal) {
     _liveTerminal = terminal;
     final showStrip = widget.overlay && _floating && !_expanded && _menuDepth == 0;
     final hidePanel = showStrip;
+    if (widget.overlay && !hidePanel && _menuDepth == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_expanded || _menuDepth != 0) return;
+        final box = _headerKey.currentContext?.findRenderObject();
+        if (box is! RenderBox || !box.hasSize) return;
+        final y = box.localToGlobal(Offset.zero).dy.round();
+        final height = box.size.height.round();
+        final geometry = '$y:$height';
+        if (_lastHeaderGeometry == geometry) return;
+        _lastHeaderGeometry = geometry;
+        ScrollDiag.event('HEADER_LOCAL_Y_DP', y);
+        ScrollDiag.event('HEADER_HEIGHT_DP', height);
+        unawaited(_recordNativeGeometry());
+      });
+    }
     return Listener(
       onPointerDown: (event) { if (!hidePanel && _menuDepth == 0 && !_selecting && _swipePointer == null) { _swipePointer = event.pointer; _swipeStart = event.position; } else { _swipeStart = null; } },
       onPointerCancel: (event) { if (_swipePointer == event.pointer) { _swipePointer = null; _swipeStart = null; } },
@@ -1490,6 +1519,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       child: SizedBox(
+                        key: _headerKey,
                         height: 24,
                         child: Row(
                         children: [

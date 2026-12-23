@@ -18,6 +18,23 @@ class ScrollClipboardPlugin : FlutterPlugin {
             it.setMethodCallHandler { call, result ->
                 try {
                     when (call.method) {
+                        "overlayGeometry" -> {
+                            if (Build.VERSION.SDK_INT >= 29) {
+                                val view = WindowInspector.getGlobalWindowViews().firstOrNull {
+                                    it.isAttachedToWindow &&
+                                        (it.layoutParams as? android.view.WindowManager.LayoutParams)?.type ==
+                                        android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                                }
+                                if (view == null) result.success(null)
+                                else {
+                                    val xy = IntArray(2)
+                                    view.getLocationOnScreen(xy)
+                                    val status = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+                                    result.success(listOf(xy[1], view.height,
+                                        if (status != 0) context.resources.getDimensionPixelSize(status) else 0))
+                                }
+                            } else result.success(null)
+                        }
                         "hasWindowFocus" -> {
                             if (Build.VERSION.SDK_INT >= 29) {
                                 result.success(WindowInspector.getGlobalWindowViews().any {
