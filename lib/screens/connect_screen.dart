@@ -267,7 +267,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               _connectionType = ConnectionType.iroh;
               _targetController.text = qr.target;
               _tmux.text = qr.tmux;
-              _error = 'Тестовый QR. Для сопряжения запустите schoolboy-pair.';
+              _error = 'Тестовый QR. Для сопряжения откройте свежий QR в лаунчере.';
             });
             return;
           }
@@ -299,7 +299,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     });
     try {
       final keys = KeyStorage.instance;
-      final name = 'schoolboy-${qr.endpoint}';
+      final name = '${qr.username}-${qr.endpoint}';
       final existing = (await keys.listKeys()).where((key) => key.name == name).firstOrNull;
       final key = existing ?? await keys.generateKey(name);
       await registerSchoolboyKey(qr, key);
