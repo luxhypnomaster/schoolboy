@@ -135,8 +135,14 @@ class MainActivity : FlutterFragmentActivity() {
             val context = applicationContext
             MethodChannel(overlayEngine.dartExecutor, "schoolboy/overlay_activity")
                 .setMethodCallHandler { call, result ->
-                    if (call.method == "prepareActivity") prepareActivity(context, result)
-                    else result.notImplemented()
+                    when (call.method) {
+                        "prepareActivity" -> prepareActivity(context, result)
+                        "finishActivity" -> {
+                            activeActivity?.finishAndRemoveTask()
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
                 }
         }
         scrollFiles = ScrollFiles(this, channel).also { it.receive(intent) }

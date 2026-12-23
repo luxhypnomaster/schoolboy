@@ -961,6 +961,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                 title: const Text('Подключения'),
                 onTap: () => Navigator.pop(context, 'connections'),
               ),
+              ListTile(
+                leading: const Icon(Icons.exit_to_app),
+                title: const Text('Выход'),
+                onTap: () => Navigator.pop(context, 'exit'),
+              ),
               if (_session case final active?)
                 ListTile(
                   leading: const Icon(Icons.info_outline),
@@ -1048,7 +1053,47 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _save();
     setState(() {});
     if (action == 'connections') await _connections();
+    if (action == 'exit') await _exit();
 
+  }
+
+  Future<void> _exit() async {
+    await _openMenuWindow();
+    bool? confirmed;
+    try {
+      if (!mounted) return;
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Закрыть Свиток?'),
+          content: const Text('Клиентские подключения будут закрыты.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Выход')),
+          ],
+        ),
+      );
+    } finally {
+      await _closeMenuWindow();
+    }
+    if (confirmed != true || !mounted) return;
+    _retry?.cancel();
+    _retry = null;
+    _prefs.disconnected = true;
+    try {
+      await _prefs.save();
+      if (await FlutterForegroundTask.isRunningService) {
+        final stopped = await FlutterForegroundTask.stopService();
+        if (stopped is ServiceRequestFailure &&
+            await FlutterForegroundTask.isRunningService) {
+          throw StateError('SSH-сервис продолжает работу.');
+        }
+      }
+      await ScrollAndroid.finishActivity();
+      await _hideFloating();
+    } catch (error) {
+      _notice('Не удалось завершить Свиток: $error');
+    }
   }
 
   Future<T> _withClipboard<T>(Future<T> Function() operation) async {
