@@ -466,7 +466,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       await _prefs.save();
       if (!mounted) return;
       _layoutScreenHeight = MediaQuery.sizeOf(context).height;
-      await ScrollAndroid.window(width: .045, height: _prefs.height, edgeY: _prefs.edgeY, edgeAnchor: true);
+      await ScrollAndroid.window(width: .045, height: _prefs.height, edgeY: _prefs.edgeY, edgeAnchor: true, allowCreate: true);
       if (!mounted) return;
       setState(() {
         _floating = true;
