@@ -124,7 +124,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   bool _launchInProgress = false;
 
   Future<void> _launchOverlay() async {
-    if (_launchInProgress) return;
+    if (_launchInProgress || _scannerRunning) return;
     _launchInProgress = true;
     var claimed = false;
     try {
@@ -184,7 +184,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (message is! Map) return;
     final transaction = message['transaction'];
     if (widget.overlay && message['scroll'] == 'showExisting') {
-      if (mounted && _floating && _menuDepth == 0) await _setExpanded(true);
+      if (mounted && _floating && _menuDepth == 0 && _qrWaiting == null) await _setExpanded(true);
     } else if (widget.overlay && message['scroll'] == 'release') {
       if (!mounted) return;
       setState(() { _session = null; _ready = false; });
@@ -418,7 +418,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       case 'showScroll':
         if (!widget.overlay) {
           await _launchOverlay();
-        } else if (_floating) {
+        } else if (_floating && _qrWaiting == null) {
           await _setExpanded(true);
         }
       case 'shownActivity':
@@ -439,11 +439,27 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Activity resume must not close the independent overlay.
+    if (!widget.overlay && state == AppLifecycleState.detached) {
+      _scannerCancelled = true;
+      final route = _scannerRoute;
+      if (route != null && route.isActive) route.navigator?.removeRoute(route);
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _scannerCancelled = true;
+    final request = _qrRequest;
+    final waiting = _qrWaiting;
+    if (request != null && waiting != null && !waiting.isCompleted) {
+      waiting.complete(null);
+      final accepted = _qrAccepted;
+      final opened = _qrOpened;
+      if (accepted != null && !accepted.isCompleted) accepted.complete();
+      if (opened != null && !opened.isCompleted) opened.complete();
+      unawaited(_sendOverlay({'scroll': 'qrCancel', 'request': request}).catchError((Object _) {}));
+    }
     _overlayMessages?.cancel();
     _noticeTimer?.cancel();
     _retry?.cancel();
@@ -615,7 +631,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     final opened = _qrOpened = Completer<void>();
     final request = _qrRequest = DateTime.now().microsecondsSinceEpoch.toString();
     try {
-      await ScrollAndroid.focus(false);
+      await ScrollAndroid.focus(false).timeout(const Duration(seconds: 5));
+      if (!mounted) return null;
       ScrollDiag.event('QR_REQUEST_SENT');
       final result = waiting.future.timeout(const Duration(minutes: 3));
       final ack = accepted.future.timeout(const Duration(seconds: 10));
@@ -625,7 +642,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       return values[1] as String?;
     } catch (error) {
       ScrollDiag.event('QR_REQUEST_FAILURE');
-      try { await _sendOverlay({'scroll': 'qrCancel', 'request': request}); } catch (_) {}
+      try { await _sendOverlay({'scroll': 'qrCancel', 'request': request}).timeout(const Duration(seconds: 2)); } catch (_) {}
       if (error is TimeoutException) {
         throw StateError('Сканер не ответил. Повторите запуск.');
       }
