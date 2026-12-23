@@ -80,6 +80,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   String? _qrRequest;
   bool _scannerRunning = false;
   Completer<void>? _qrAccepted;
+  Completer<void>? _qrOpened;
+  bool _scannerCancelled = false;
   String? _scannerRequest;
   Route<String>? _scannerRoute;
   String? _activationInFlight;
@@ -233,17 +235,21 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       }
       _scannerRunning = true;
       _scannerRequest = request;
+      _scannerCancelled = false;
       ScrollDiag.event('QR_REQUEST_RECEIVED');
       String? value;
       String? error;
       try {
         await _sendOverlay({'scroll': 'qrAccepted', 'request': request});
         await ScrollAndroid.foreground();
-        if (_scannerRequest != request) return;
+        if (_scannerCancelled || !mounted) return;
         ScrollDiag.event('QR_ACTIVITY_READY');
         // Android may refuse a background Activity launch when no overlay
         // is visible. Hide only AFTER the Activity actually resumes.
         await ScrollAndroid.visible(false);
+        if (_scannerCancelled || !mounted) return;
+        await _sendOverlay({'scroll': 'qrOpened', 'request': request});
+        if (_scannerCancelled || !mounted) return;
         if (message['scroll'] == 'bootstrapService') {
           await ensureScrollServiceStarted(activityAttached: true);
         } else if (mounted) {
@@ -267,10 +273,14 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       }
     } else if (!widget.overlay && message['scroll'] == 'qrCancel') {
       if (message['request'] == _scannerRequest) {
+        _scannerCancelled = true;
         final route = _scannerRoute;
         if (route != null && route.isActive) route.navigator?.removeRoute(route);
         ScrollDiag.event('QR_CANCEL_RECEIVED');
       }
+    } else if (widget.overlay && message['scroll'] == 'qrOpened') {
+      final opened = _qrOpened;
+      if (message['request'] == _qrRequest && opened != null && !opened.isCompleted) opened.complete();
     } else if (widget.overlay && message['scroll'] == 'qrAccepted') {
       final accepted = _qrAccepted;
       if (message['request'] == _qrRequest && accepted != null && !accepted.isCompleted) {
@@ -281,6 +291,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       if (message['request'] == _qrRequest && waiting != null && !waiting.isCompleted) {
         final accepted = _qrAccepted;
         if (accepted != null && !accepted.isCompleted) accepted.complete();
+        final opened = _qrOpened;
+        if (opened != null && !opened.isCompleted) opened.complete();
         final error = message['error'];
         if (error != null) {
           waiting.completeError(StateError(error.toString()));
@@ -598,14 +610,16 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (_qrWaiting != null) throw StateError('Системная операция уже выполняется.');
     final waiting = _qrWaiting = Completer<String?>();
     final accepted = _qrAccepted = Completer<void>();
+    final opened = _qrOpened = Completer<void>();
     final request = _qrRequest = DateTime.now().microsecondsSinceEpoch.toString();
     try {
       await ScrollAndroid.focus(false);
       ScrollDiag.event('QR_REQUEST_SENT');
       final result = waiting.future.timeout(const Duration(minutes: 3));
       final ack = accepted.future.timeout(const Duration(seconds: 10));
-      unawaited(_sendOverlay({'scroll': operation, 'request': request}));
-      final values = await Future.wait<Object?>([ack, result], eagerError: true);
+      final ready = opened.future.timeout(const Duration(seconds: 20));
+      final sent = _sendOverlay({'scroll': operation, 'request': request});
+      final values = await Future.wait<Object?>([ack, result, ready, sent], eagerError: true);
       return values[1] as String?;
     } on TimeoutException {
       ScrollDiag.event('QR_REQUEST_TIMEOUT');
@@ -613,6 +627,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       throw StateError('Сканер не ответил. Повторите запуск.');
     } finally {
       _qrAccepted = null;
+      _qrOpened = null;
       _qrWaiting = null;
       _qrRequest = null;
       if (mounted) {
