@@ -54,13 +54,18 @@ adb shell wm dismiss-keyguard
 adb shell am start -W -n "$launcher"
 wait_event OVERLAY_ACTIVATED 1
 adb shell am start -W -n "$launcher"
-wait_event OVERLAY_HEIGHT_PX 1
+wait_event STATUS_BAR_BOTTOM_PX 1
 read -r width height < <(adb shell wm size | tail -1 | awk -F ': ' '{print $NF}' | tr 'x\r' '  ')
-overlay_y=$(event_value OVERLAY_SCREEN_Y_PX)
-overlay_height=$(event_value OVERLAY_HEIGHT_PX)
-test "$overlay_height" -gt 0
-test "$((overlay_y + overlay_height / 2))" -lt "$height"
-adb shell input tap "$((width / 2))" "$((overlay_y + overlay_height / 2))"
+density=$(adb shell wm density | tail -1 | awk '{print $NF}' | tr -d '\r')
+overlay_height_dp=$(event_value WINDOW_HEIGHT)
+status_bar_px=$(event_value STATUS_BAR_BOTTOM_PX)
+# The geometry sampled from the first Flutter frame can still be that of
+# the old side tab. Use the committed expanded size and Android density.
+test "$overlay_height_dp" -gt 72
+connections_y=$((status_bar_px + (overlay_height_dp / 2 - 9) * density / 160))
+test "$connections_y" -lt "$height"
+sleep 1
+adb shell input tap "$((width / 2))" "$connections_y"
 wait_event QR_CONTROL_X_PX 1
 wait_event QR_CONTROL_Y_PX 1
 
