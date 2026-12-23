@@ -8,11 +8,13 @@ import 'package:iroh_ssh_app/models/connection_target.dart';
 import 'package:iroh_ssh_app/models/connection_type.dart';
 import 'package:iroh_ssh_app/models/tab_kind.dart';
 import 'package:iroh_ssh_app/screens/qr_scanner_screen.dart';
+import '../scroll/clipboard.dart';
 import '../scroll/pairing.dart';
 import 'package:iroh_ssh_app/services/connection_storage.dart';
 import 'package:iroh_ssh_app/services/key_storage.dart';
 import 'package:iroh_ssh_app/services/identity_selection.dart';
 import 'package:iroh_ssh_app/services/open_keychain.dart';
+import 'package:iroh_ssh_app/services/scroll_diag.dart';
 import 'package:iroh_ssh_app/services/session_messages.dart';
 import 'package:iroh_ssh_app/services/session_service.dart';
 import 'package:iroh_ssh_app/services/settings_storage.dart';
@@ -98,6 +100,8 @@ class ConnectScreen extends StatefulWidget {
 
 class _ConnectScreenState extends State<ConnectScreen> {
   VoidCallback? _cancelBackgroundWait;
+  final _scannerButton = GlobalKey();
+  Offset? _lastScannerPosition;
   final _targetController = TextEditingController();
   late final _tmux = TextEditingController(text: widget.scrollTmux ?? '');
   ConnectionType _connectionType = ConnectionType.iroh;
@@ -765,6 +769,33 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
   }
 
+  Future<void> _recordScannerButton() async {
+    final buttonContext = _scannerButton.currentContext;
+    final box = buttonContext?.findRenderObject();
+    if (buttonContext == null || box is! RenderBox || !box.hasSize) return;
+    if (ModalRoute.of(buttonContext)?.animation?.status == AnimationStatus.forward) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_recordScannerButton());
+      });
+      return;
+    }
+    final center = box.localToGlobal(box.size.center(Offset.zero)) *
+        MediaQuery.devicePixelRatioOf(buttonContext);
+    try {
+      final geometry = await ScrollClipboard.channel.invokeListMethod<int>(
+        'overlayGeometry',
+      );
+      if (!mounted || geometry == null || geometry.isEmpty) return;
+      final position = center + Offset(0, geometry.first.toDouble());
+      if (position == _lastScannerPosition) return;
+      _lastScannerPosition = position;
+      ScrollDiag.event('QR_CONTROL_X_PX', position.dx.round());
+      ScrollDiag.event('QR_CONTROL_Y_PX', position.dy.round());
+    } on PlatformException {
+      // Geometry is diagnostic only and may disappear when the overlay closes.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.onBackgroundResult != null) return const SizedBox.shrink();
@@ -773,6 +804,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
         backgroundColor: Colors.transparent,
         body: Center(child: CircularProgressIndicator()),
       );
+    }
+    if (widget.scanQr != null && Platform.isAndroid) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_recordScannerButton());
+      });
     }
     return Scaffold(
       appBar: AppBar(
@@ -858,6 +894,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                     if (Platform.isAndroid || widget.scanQr != null)
                       IconButton(
+                        key: _scannerButton,
                         icon: const Icon(Icons.qr_code_scanner),
                         tooltip: 'Scan QR code',
                         onPressed: _connecting || _scanning || _pairing ? null : _scanTarget,

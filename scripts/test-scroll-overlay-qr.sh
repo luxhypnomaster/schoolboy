@@ -25,31 +25,8 @@ wait_event() {
   return 1
 }
 
-tap_scan() {
-  local position x y
-  for _ in {1..8}; do
-    adb shell uiautomator dump /sdcard/scroll-ci.xml >/dev/null 2>&1 || continue
-    if position=$(adb shell cat /sdcard/scroll-ci.xml | python3 -c '
-import re, sys, xml.etree.ElementTree as ET
-for node in ET.parse(sys.stdin).iter("node"):
-    if any("Scan QR code" in node.get(field, "") for field in ("content-desc", "text")):
-        if node.get("enabled") != "true":
-            continue
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
-        print((x1 + x2) // 2, (y1 + y2) // 2)
-        break
-else:
-    sys.exit(1)
-'); then
-      read -r x y <<< "$position"
-      adb shell input tap "$x" "$y"
-      return
-    fi
-    sleep 1
-  done
-  printf 'Scanner button not accessible in Scroll connections\n' >&2
-  journal | tail -60 >&2
-  return 1
+event_value() {
+  journal | awk -v event="$1" '$3 == event {split($4,a,"="); value=a[2]} END {print value}'
 }
 
 wait_camera() {
@@ -79,14 +56,16 @@ wait_event OVERLAY_ACTIVATED 1
 adb shell am start -W -n "$launcher"
 wait_event OVERLAY_HEIGHT_PX 1
 read -r width height < <(adb shell wm size | tail -1 | awk -F ': ' '{print $NF}' | tr 'x\r' '  ')
-overlay_y=$(journal | awk '$3 == "OVERLAY_SCREEN_Y_PX" {split($4,a,"="); y=a[2]} END {print y}')
-overlay_height=$(journal | awk '$3 == "OVERLAY_HEIGHT_PX" {split($4,a,"="); h=a[2]} END {print h}')
+overlay_y=$(event_value OVERLAY_SCREEN_Y_PX)
+overlay_height=$(event_value OVERLAY_HEIGHT_PX)
 test "$overlay_height" -gt 0
 test "$((overlay_y + overlay_height / 2))" -lt "$height"
 adb shell input tap "$((width / 2))" "$((overlay_y + overlay_height / 2))"
+wait_event QR_CONTROL_X_PX 1
+wait_event QR_CONTROL_Y_PX 1
 
 for scan in 1 2; do
-  tap_scan
+  adb shell input tap "$(event_value QR_CONTROL_X_PX)" "$(event_value QR_CONTROL_Y_PX)"
   wait_event QR_ROUTE_PUSH "$scan"
   wait_camera "$scan"
   adb shell input keyevent KEYCODE_BACK

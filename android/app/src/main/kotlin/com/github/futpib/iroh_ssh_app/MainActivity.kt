@@ -1,11 +1,16 @@
 package com.github.futpib.iroh_ssh_app
 
+import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import com.pravera.flutter_foreground_task.FlutterForegroundTaskPlugin
+import flutter.overlay.window.flutter_overlay_window.OverlayService
 import flutter.overlay.window.flutter_overlay_window.WindowSetup
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.BasicMessageChannel
 import io.flutter.plugin.common.JSONMessageCodec
 import io.flutter.plugin.common.MethodChannel
@@ -18,15 +23,49 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         internal const val OVERLAY_MESSAGE_CHANNEL = "x-slayer/overlay_messenger"
+        private const val PREPARE_OPERATION = "schoolboy.scroll.PREPARE_OPERATION"
         private var lifecycleListenerRegistered = false
         private var launchOwner: MainActivity? = null
         private var activeActivity: MainActivity? = null
-        internal fun hasActivity(): Boolean = activeActivity != null
+        private var pendingPreparation: MethodChannel.Result? = null
+        internal fun hasActivity(): Boolean =
+            activeActivity?.let { !it.isFinishing && !it.isDestroyed } == true
         internal fun restoreOverlayMessenger() {
             activeActivity?.overlayMessenger?.let { WindowSetup.getInstance().setMessenger(it) }
         }
         fun cancelOverlayOperation() {
+            pendingPreparation?.error("overlay_closed", "Свиток закрыт.", null)
+            pendingPreparation = null
             activeActivity?.scrollChannel?.invokeMethod("overlayEmergencyClosed", null)
+        }
+
+        private fun prepareActivity(context: Context, result: MethodChannel.Result) {
+            if (!OverlayService.isRunning) {
+                result.error("overlay_closed", "Свиток закрыт.", null)
+                return
+            }
+            if (hasActivity()) { result.success(true); return }
+            if (pendingPreparation != null) {
+                result.error("activity_pending", "Activity уже запускается.", null)
+                return
+            }
+            pendingPreparation = result
+            try {
+                context.startActivity(Intent(context, MainActivity::class.java).apply {
+                    action = PREPARE_OPERATION
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
+            } catch (error: Exception) {
+                pendingPreparation = null
+                result.error("activity_unavailable", error.message, null)
+                return
+            }
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (pendingPreparation === result) {
+                    pendingPreparation = null
+                    result.error("activity_timeout", "Activity не готова. Повторите запуск.", null)
+                }
+            }, 8000)
         }
     }
     private var resumed = false
@@ -91,12 +130,32 @@ class MainActivity : FlutterFragmentActivity() {
         // The overlay engine also registers the pinned plugin. Point its shared
         // reply channel at the Activity after both engines have registered.
         restoreOverlayMessenger()
+        val overlayEngine = FlutterEngineCache.getInstance().get("myCachedEngine")
+        if (overlayEngine != null) {
+            val context = applicationContext
+            MethodChannel(overlayEngine.dartExecutor, "schoolboy/overlay_activity")
+                .setMethodCallHandler { call, result ->
+                    if (call.method == "prepareActivity") prepareActivity(context, result)
+                    else result.notImplemented()
+                }
+        }
         scrollFiles = ScrollFiles(this, channel).also { it.receive(intent) }
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
                     "claimLaunch" -> {
-                        if (launchOwner != null) result.success(false) else {
+                        if (intent.action == PREPARE_OPERATION) {
+                            intent.action = null
+                            val preparation = pendingPreparation
+                            pendingPreparation = null
+                            if (preparation != null && OverlayService.isRunning) {
+                                preparation.success(true)
+                            } else {
+                                preparation?.error("overlay_closed", "Свиток закрыт.", null)
+                                moveTaskToBack(true)
+                            }
+                            result.success(false)
+                        } else if (launchOwner != null) result.success(false) else {
                             launchOwner = this
                             result.success(true)
                         }

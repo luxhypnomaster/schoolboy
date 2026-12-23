@@ -684,6 +684,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     try {
       await ScrollAndroid.focus(false).timeout(const Duration(seconds: 5));
       if (!mounted || !_floating) return null;
+      await ScrollAndroid.prepareActivity().timeout(const Duration(seconds: 9));
+      if (!mounted || !_floating) return null;
       ScrollDiag.event('QR_REQUEST_SENT');
       final result = waiting.future.timeout(const Duration(minutes: 3));
       final ack = accepted.future.timeout(const Duration(seconds: 10));

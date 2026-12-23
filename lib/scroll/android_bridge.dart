@@ -10,6 +10,13 @@ import 'edge_handle.dart';
 
 class ScrollAndroid {
   static const _channel = MethodChannel('schoolboy/scroll');
+  static const _activityChannel = MethodChannel('schoolboy/overlay_activity');
+
+  static Future<void> prepareActivity() async {
+    if (await _activityChannel.invokeMethod<bool>('prepareActivity') != true) {
+      throw PlatformException(code: 'activity_unavailable');
+    }
+  }
 
   static Future<bool> claimLaunch() async => await _channel.invokeMethod<bool>('claimLaunch') == true;
 
