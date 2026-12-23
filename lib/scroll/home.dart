@@ -806,11 +806,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
     _retry?.cancel();
     _retry = null;
-    if (old != null && old.sessionId != session.sessionId) {
-      FlutterForegroundTask.sendDataToTask(
-        DisconnectCommand(sessionId: old.sessionId).encode(),
-      );
-    }
     if (switchProfile) {
       _viewport.currentState?.clearSelection();
       if (old != null || _prefs.target != null) {
