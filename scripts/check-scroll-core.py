@@ -20,6 +20,14 @@ CORE = (
     "lib/services/session_service.dart", "lib/services/session_messages.dart",
     "lib/services/settings_storage.dart", "lib/scroll/pairing.dart",
     "lib/screens/connect_screen.dart",
+    # These are shared connection/Activity/terminal attachment boundaries.
+    # Until extracted, changes to them must pass through integration.
+    "lib/main.dart", "lib/scroll/home.dart", "lib/scroll/android_bridge.dart",
+    "lib/widgets/terminal_tab.dart",
+    "android/app/src/main/AndroidManifest.xml",
+    "android/app/src/main/kotlin/com/github/futpib/iroh_ssh_app/MainActivity.kt",
+    "android/app/src/main/kotlin/com/github/futpib/iroh_ssh_app/FgtEngineListener.kt",
+    "android/app/src/main/kotlin/com/github/futpib/iroh_ssh_app/ScrollLauncherActivity.kt",
     "pubspec.yaml", "pubspec.lock", "flutter_rust_bridge.yaml",
 )
 GUARD = ("scripts/check-scroll-core.py", ".github/workflows/scroll-core-guard.yml")

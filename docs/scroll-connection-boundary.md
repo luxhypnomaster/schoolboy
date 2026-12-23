@@ -5,7 +5,10 @@ packages during recovery. The entry points and IPC are unchanged.
 `scripts/check-scroll-core.py BASE HEAD` rejects changes to protected paths,
 including deletion and rename. Other features must not change these paths
 without the integrator's explicit decision; for authorized connection work
-use `--allow-core`. Scope is conservative while UI and services are mixed.
+use `--allow-core`. Scope is conservative while UI and services are mixed. In particular home.dart,
+terminal_tab.dart and the Android Activity bridge are temporarily shared
+protected paths: history or overlay changes to those files must be brought
+through integration until the responsibilities are extracted.
 
 The pull-request check targets main and integration/scroll-next. It does not
 build or publish APKs. Once installed on the target branch, it reads the
