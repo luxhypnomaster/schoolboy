@@ -21,9 +21,11 @@ jobs:
           grep -F 'User=student' student-iroh.service
           ! grep -E 'systemctl restart|ollama pull|apt-get' install-universal.sh
           for f in student install.sh install-universal.sh; do bash -n "$f"; done
+      - name: Behavioral lifecycle
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash linux/student/test-lifecycle.sh
       - name: Package integrity
         run: |
           cd linux/student
-          test -s student.png
+          test -s student.png || { echo 'BLOCKED: approved student.png missing'; exit 1; }
           test -s SHA256SUMS
           sha256sum --strict -c SHA256SUMS
