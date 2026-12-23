@@ -14,3 +14,30 @@ jobs:
       - run: python3 linux/student/test_pair.py
 
       - run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash linux/student/test_install.sh
+
+      - name: Assemble verified field-test package
+        run: |
+          set -euo pipefail
+          ref=c22b2599a53e73e6720c78d545e4ffad9aea11cd
+          git fetch --depth=1 origin "$ref"
+          mkdir -p dist/student-field-test
+          for file in install.sh student-lifecycle.sh student-pair student.desktop student-iroh.service; do
+            git show "$ref:linux/student/$file" > "dist/student-field-test/$file"
+          done
+          cd dist/student-field-test
+          chmod 755 install.sh student-lifecycle.sh student-pair
+          printf '%s\n' "$ref" > SOURCE_HEAD
+          printf '%s\n' 'FIELD TEST ONLY. Requires existing R7 pair-wire, Pi, Iroh, Ollama and dependencies. Verify SHA256SUMS before installation. Run sudo bash install.sh only after operator approval. Rollback covers launcher files and service, not persistent profile/model.' > README.txt
+          sha256sum install.sh student-lifecycle.sh student-pair student.desktop student-iroh.service SOURCE_HEAD README.txt > SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
+          cd ..
+          tar -czf student-field-test.tar.gz student-field-test
+          sha256sum student-field-test.tar.gz > student-field-test.tar.gz.sha256
+          sha256sum -c student-field-test.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: student-field-test-c22b259
+          path: |
+            dist/student-field-test.tar.gz
+            dist/student-field-test.tar.gz.sha256
+          retention-days: 14
