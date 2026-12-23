@@ -12,3 +12,5 @@ jobs:
       - run: bash -n linux/student/student-lifecycle.sh
       - run: python3 -m py_compile linux/student/student-pair
       - run: python3 linux/student/test_pair.py
+
+      - run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash linux/student/test_install.sh
