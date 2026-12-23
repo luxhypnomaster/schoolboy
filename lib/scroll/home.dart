@@ -139,6 +139,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     try {
       await ensureScrollServiceStarted(activityAttached: true);
       if (!mounted) return;
+      // Native emergency close can leave the Activity's cached flag stale.
+      setState(() => _floating = false);
       await _showFloating(request: true);
     } catch (error) {
       if (mounted) _notice('Не удалось запустить SSH-сервис: $error');
@@ -556,6 +558,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<String?> _scanInActivity() => _activityOperation('scanQr');
+
+  Future<void> _ensureBackgroundService() async {
+    if (!await FlutterForegroundTask.isRunningService) {
+      throw StateError('SSH-сервис остановлен. Повторно откройте Свиток.');
+    }
+  }
 
   Future<void> _ensureServiceInActivity() async {
     if (await FlutterForegroundTask.isRunningService) return;
@@ -1653,7 +1661,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
             returnResult: true,
             scrollTmux: _prefs.tmux,
             autoProfile: _backgroundProfile,
-            ensureService: _ensureServiceInActivity,
+            ensureService: _ensureBackgroundService,
             quiet: true,
             onBackgroundResult: _backgroundResult,
           )),
