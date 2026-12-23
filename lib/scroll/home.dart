@@ -248,15 +248,17 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         // is visible. Hide only AFTER the Activity actually resumes.
         await ScrollAndroid.visible(false);
         if (_scannerCancelled || !mounted) return;
-        await _sendOverlay({'scroll': 'qrOpened', 'request': request});
-        if (_scannerCancelled || !mounted) return;
         if (message['scroll'] == 'bootstrapService') {
+          await _sendOverlay({'scroll': 'qrOpened', 'request': request});
+          if (_scannerCancelled || !mounted) return;
           await ensureScrollServiceStarted(activityAttached: true);
         } else if (mounted) {
           final route = MaterialPageRoute<String>(builder: (_) => const QrScannerScreen());
           _scannerRoute = route;
           ScrollDiag.event('QR_ROUTE_PUSH');
-          value = await Navigator.of(context).push<String>(route);
+          final routeResult = Navigator.of(context).push<String>(route);
+          await _sendOverlay({'scroll': 'qrOpened', 'request': request});
+          value = await routeResult;
         }
       } catch (e) {
         error = e.toString();
@@ -621,18 +623,21 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       final sent = _sendOverlay({'scroll': operation, 'request': request});
       final values = await Future.wait<Object?>([ack, result, ready, sent], eagerError: true);
       return values[1] as String?;
-    } on TimeoutException {
-      ScrollDiag.event('QR_REQUEST_TIMEOUT');
-      await _sendOverlay({'scroll': 'qrCancel', 'request': request});
-      throw StateError('Сканер не ответил. Повторите запуск.');
+    } catch (error) {
+      ScrollDiag.event('QR_REQUEST_FAILURE');
+      try { await _sendOverlay({'scroll': 'qrCancel', 'request': request}); } catch (_) {}
+      if (error is TimeoutException) {
+        throw StateError('Сканер не ответил. Повторите запуск.');
+      }
+      rethrow;
     } finally {
       _qrAccepted = null;
       _qrOpened = null;
       _qrWaiting = null;
       _qrRequest = null;
       if (mounted) {
-        await ScrollAndroid.visible(true);
-        if (_menuDepth > 0) await ScrollAndroid.focus(true);
+        try { await ScrollAndroid.visible(true); }
+        finally { if (_menuDepth > 0) await ScrollAndroid.focus(true); }
       }
     }
   }
