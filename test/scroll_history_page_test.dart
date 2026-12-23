@@ -11,7 +11,6 @@ void main() {
       final pages = <String>[];
       for (final start in [-6000, -4000, -2000]) {
         final command = historyPageCommand('scroll_1', start, start + 1999)
-            .replaceFirst("tmux list-buffers -F '#{buffer_name}' | grep -Fxq scroll_1 && ", '')
             .replaceFirst('tmux show-buffer -b scroll_1', 'cat "${file.path}"');
         final result = await Process.run('sh', ['-c', command]);
         expect(result.exitCode, 0);
@@ -23,6 +22,13 @@ void main() {
     }
   }, skip: !Platform.isLinux);
 
+  test('failed snapshot read is not an empty successful page', () async {
+    final command = historyPageCommand('scroll_1', -4000, -2001)
+        .replaceFirst('tmux show-buffer -b scroll_1', 'false');
+    final result = await Process.run('sh', ['-c', command]);
+    expect(result.exitCode, isNot(0));
+  }, skip: !Platform.isLinux);
+
   test('line count preserves blank lines and trailing newline', () {
     expect(historyLineCount(''), 0);
     expect(historyLineCount('a\n\n'), 2);
@@ -31,7 +37,7 @@ void main() {
   });
   test('page ranges are disjoint and include blank lines', () {
     expect(historyPageCommand('scroll_1', -4000, -2001), contains('tail -n 4000 | head -n -2000'));
-    expect(historyPageCommand('scroll_1', -2000, -1), endsWith('tail -n 2000'));
+    expect(historyPageCommand('scroll_1', -2000, -1), contains('tail -n 2000'));
   });
   test('reject invalid coordinates and buffer names', () {
     expect(() => historyPageCommand('bad;command', -2000, null), throwsArgumentError);
