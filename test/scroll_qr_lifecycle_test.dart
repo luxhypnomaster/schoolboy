@@ -45,4 +45,13 @@ void main() {
     expect(caller, contains('Duration(seconds: 20)'));
     expect(caller, contains('Duration(minutes: 3)'));
   });
+  test('launcher does not background an active scanner', () {
+    expect(source, contains('if (_launchInProgress || _scannerRunning) return;'));
+    expect(source, contains('_menuDepth == 0 && _qrWaiting == null'));
+  });
+
+  test('QR cancellation transport and focus waits are bounded', () {
+    expect(caller, contains('focus(false).timeout(const Duration(seconds: 5))'));
+    expect(caller, contains("}).timeout(const Duration(seconds: 2))"));
+  });
 }
