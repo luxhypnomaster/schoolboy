@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
 Name=Студент
-Exec=/usr/local/bin/student enter
+Exec=/usr/local/bin/student
 Terminal=true
 Categories=Development;
