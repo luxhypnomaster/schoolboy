@@ -113,4 +113,38 @@ void main() {
       directory.deleteSync(recursive: true);
     }
   });
+
+  testWidgets('QR button invokes scanner and recovers after failure', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('connect-qr-');
+    await tester.binding.setSurfaceSize(const Size(1080, 1800));
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      paths, (_) async => directory.path,
+    );
+    SettingsStorage.instance.cache = AppSettings(lastConnectionType: 'iroh');
+    var calls = 0;
+    try {
+      await tester.pumpWidget(MaterialApp(home: ConnectScreen(
+        scanQr: () async {
+          calls++;
+          if (calls == 1) throw StateError('camera unavailable');
+          return 'student@'+ List.filled(64, 'a').join();
+        },
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Scan QR code'));
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(find.textContaining('camera unavailable'), findsOneWidget);
+      await tester.tap(find.byTooltip('Scan QR code'));
+      await tester.pumpAndSettle();
+      expect(calls, 2);
+      final field = tester.widget<TextField>(find.byType(TextField).first);
+      expect(field.controller!.text, 'student@'+ List.filled(64, 'a').join());
+    } finally {
+      SettingsStorage.instance.cache = null;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null);
+      await tester.binding.setSurfaceSize(null);
+      directory.deleteSync(recursive: true);
+    }
+  });
 }
