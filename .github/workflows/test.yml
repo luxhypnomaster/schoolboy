@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: [master, integration/scroll-next]
+    branches: [master, integration/scroll-next, integration/scroll-modular-next]
   pull_request:
     branches: [master]
 
