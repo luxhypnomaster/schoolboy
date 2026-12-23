@@ -25,6 +25,20 @@ class FgtEngineListener(context: Context) : FlutterForegroundTaskLifecycleListen
         MediaStoreSaver.register(messenger, appContext)
         TransferNotificationManager.register(messenger, appContext)
         OpenKeychainBridge.register(messenger, appContext)
+        io.flutter.plugin.common.MethodChannel(messenger, "schoolboy/emergency_overlay").setMethodCallHandler { call, result ->
+            if (call.method != "close") {
+                result.notImplemented()
+            } else {
+                try {
+                    appContext.stopService(android.content.Intent(appContext,
+                        flutter.overlay.window.flutter_overlay_window.OverlayService::class.java))
+                    ScrollDiagnostics.record(appContext, "WINDOW_EMERGENCY_CLOSE")
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("overlay_close_failed", e.message, null)
+                }
+            }
+        }
         openKeychainMessenger = messenger
     }
 
