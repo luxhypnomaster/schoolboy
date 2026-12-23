@@ -1,0 +1,44 @@
+name: Scroll connection boundary
+
+on:
+  pull_request:
+    branches: [main, integration/scroll-next]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check protected paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          CORE_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'connection-core-approved') }}
+          GUARD_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'connection-guard-approved') }}
+        run: |
+          set -euo pipefail
+          # After adoption always use the policy from the target commit,
+          # not a script that the proposed change could weaken.
+          if git cat-file -e "$BASE:scripts/check-scroll-core.py" 2>/dev/null; then
+            git show "$BASE:scripts/check-scroll-core.py" > "$RUNNER_TEMP/check-scroll-core.py"
+          else
+            cp scripts/check-scroll-core.py "$RUNNER_TEMP/check-scroll-core.py"
+          fi
+          args=()
+          if [[ "$SAME_REPO" == "true" && "$CORE_APPROVED" == "true" ]]; then
+            case "$HEAD_REF" in
+              module/connection/*|integration/*) args+=(--allow-core) ;;
+            esac
+          fi
+          if [[ "$SAME_REPO" == "true" && "$GUARD_APPROVED" == "true" ]]; then
+            args+=(--allow-guard)
+          fi
+          python3 "$RUNNER_TEMP/check-scroll-core.py" "$BASE" "$HEAD" "${args[@]}"
