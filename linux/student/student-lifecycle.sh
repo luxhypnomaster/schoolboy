@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-account=schoolboy
+account=student
 session=student
 bindir=/usr/local/bin
 
 
-as_schoolboy() {
+as_student() {
   if [[ $(id -un) == "$account" ]]; then
     "$@"
   else
@@ -25,11 +25,10 @@ agent_status() {
 
 agent_lifecycle() {
   local action=$1 config="$HOME/.cache/student" start pi
-  local profile="$HOME/.pi/student-agent"
-  local fresh_dir="" model=gpt-oss:20b unit state loaded attempt
-  [[ -f "$profile/models.json" && -f "$profile/AGENTS.md" && -f "$profile/.student-profile-verified" ]] || { printf "Student profile not verified; activation blocked.\n" >&2; return 1; }
-  export PI_CODING_AGENT_DIR="$profile"
-  install -d -m 700 "$config" "$profile/history"
+  local profile="$HOME/.pi/agent"
+  local fresh_dir="" model=student96:latest unit state loaded attempt
+  [[ -f "$profile/models.json" ]] || { printf "Student profile not verified; activation blocked.\n" >&2; return 1; }
+  install -d -m 700 "$config" "$profile/sessions"
   exec 9>"$config/student-start.lock"
   flock -w 100 9 || { printf 'Не удалось получить блокировку запуска.\n' >&2; return 1; }
   if [[ $action == restart ]]; then
@@ -38,8 +37,8 @@ agent_lifecycle() {
     local help
     help=$(timeout 15s "$pi" --help) || return 1
     [[ $help == *--session-dir* ]] || { printf 'Pi не поддерживает отдельный каталог истории.\n' >&2; return 1; }
-    install -d -m 700 "$profile/history"
-    fresh_dir=$(mktemp -d "$profile/history/session.XXXXXXXX") || return 1
+    install -d -m 700 "$profile/sessions"
+    fresh_dir=$(mktemp -d "$profile/sessions/session.XXXXXXXX") || return 1
   fi
   if [[ $action == unload ]]; then
     for unit in student.service student-pi.service; do
@@ -84,8 +83,8 @@ agent_lifecycle() {
     if ! tmux has-session -t "=$session" 2>/dev/null; then
       pi="$HOME/.pi/agent/bin/pi"
       [[ -x "$pi" ]] || { printf 'Pi не найден: %s\n' "$pi" >&2; return 1; }
-      local -a args=(--provider ollama --model gpt-oss:20b)
-      args+=(--session-dir "${fresh_dir:-$profile/history}")
+      local -a args=(--provider ollama --model student96:latest)
+      args+=(--session-dir "${fresh_dir:-$profile/sessions}")
       tmux new-session -d -s "$session" -c "$HOME" "$pi" "${args[@]}" 9>&- || return 1
       sleep 1
     fi
@@ -117,7 +116,7 @@ case "${1:-}" in
     exit
     ;;
   start|stop|restart|status|unload)
-    as_schoolboy "$bindir/student" "--agent-$1"
+    as_student "$bindir/student" "--agent-$1"
     exit
     ;;
   '') printf 'Student launcher R1 — development only\n'; exit 2 ;;
