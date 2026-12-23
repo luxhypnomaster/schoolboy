@@ -36,9 +36,9 @@ if [[ ! -e "$home/.pi/agent/models.json" ]]; then
 JSON
 fi
 sudo -u student -H "$home/.pi/agent/bin/pi" --version
-wire=${1:-/usr/local/bin/schoolboy-pair-wire}
+wire=${1:-/usr/local/libexec/schoolboy/schoolboy-pair-wire}
 [[ -x $wire ]] || { echo "R7 pair-wire required" >&2; exit 1; }
-[[ $wire == /usr/local/bin/schoolboy-pair-wire ]] || { echo "Install R7 pair-wire at its standard path first" >&2; exit 1; }
+[[ $wire == /usr/local/libexec/schoolboy/schoolboy-pair-wire ]] || { echo "Install R7 pair-wire at its standard path first" >&2; exit 1; }
 install -d -o student -g "$(id -gn student)" -m 700 "$home/.config/student/iroh"
 # Transaction covers launcher files and service state, not persistent agent data.
 backup=$(mktemp -d /var/tmp/student-install.XXXXXXXX)
