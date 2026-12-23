@@ -83,6 +83,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Completer<String?>? _qrWaiting;
   String? _qrRequest;
   bool _scannerRunning = false;
+  bool _scannerCancelled = false;
+  Route<String>? _scannerRoute;
   String? _activationInFlight;
   String? _activationDone;
   bool _overlayOwnsPreferences = false;
@@ -227,29 +229,34 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     } else if (!widget.overlay && (message['scroll'] == 'scanQr' || message['scroll'] == 'bootstrapService')) {
       if (_scannerRunning) return;
       _scannerRunning = true;
+      _scannerCancelled = false;
       final request = message['request'];
       String? value;
       String? error;
       try {
         await ScrollAndroid.foreground();
+        if (_scannerCancelled || !mounted || !await FlutterOverlayWindow.isActive()) return;
         // Android may refuse a background Activity launch when no overlay
         // is visible. Hide only AFTER the Activity actually resumes.
         await ScrollAndroid.visible(false);
         if (message['scroll'] == 'bootstrapService') {
           await ensureScrollServiceStarted(activityAttached: true);
         } else if (mounted) {
-          value = await Navigator.of(context).push<String>(
-            MaterialPageRoute(builder: (_) => const QrScannerScreen()),
-          );
+          final route = MaterialPageRoute<String>(builder: (_) => const QrScannerScreen());
+          _scannerRoute = route;
+          value = await Navigator.of(context).push<String>(route);
         }
       } catch (e) {
         error = e.toString();
       } finally {
-        try { await ScrollAndroid.background(); } catch (_) {}
+        _scannerRoute = null;
         _scannerRunning = false;
+        if (!_scannerCancelled && mounted && await FlutterOverlayWindow.isActive()) {
+        try { await ScrollAndroid.background(); } catch (_) {}
         await _sendOverlay({
           'scroll': 'qrResult', 'request': request, 'value': value, 'error': error,
         });
+        }
       }
     } else if (widget.overlay && message['scroll'] == 'qrResult') {
       final waiting = _qrWaiting;
@@ -371,6 +378,13 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<dynamic> _onAndroid(MethodCall call) async {
+    if (call.method == 'overlayEmergencyClosed' && !widget.overlay) {
+      _scannerCancelled = true;
+      final route = _scannerRoute;
+      if (route != null && route.isActive) route.navigator?.removeRoute(route);
+      if (mounted) setState(() => _floating = false);
+      return null;
+    }
     switch (call.method) {
       case 'metricsChanged':
         if (_floating) await _resize();
@@ -523,6 +537,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<void> _resize() async {
     if (!_floating || _menuDepth > 0) return;
+    if (widget.overlay && !await FlutterOverlayWindow.isActive()) return;
     await ScrollAndroid.window(
       width: _width,
       height: _prefs.height,
@@ -584,7 +599,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     } finally {
       _qrWaiting = null;
       _qrRequest = null;
-      if (mounted) {
+      if (mounted && _floating && await FlutterOverlayWindow.isActive()) {
         await ScrollAndroid.visible(true);
         if (_menuDepth > 0) await ScrollAndroid.focus(true);
       }
