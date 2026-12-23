@@ -11,6 +11,7 @@ import 'package:iroh_ssh_app/screens/qr_scanner_screen.dart';
 import '../scroll/clipboard.dart';
 import '../scroll/pairing.dart';
 import 'package:iroh_ssh_app/services/connection_storage.dart';
+import 'package:iroh_ssh_app/services/connection_profile_selection.dart';
 import 'package:iroh_ssh_app/services/key_storage.dart';
 import 'package:iroh_ssh_app/services/identity_selection.dart';
 import 'package:iroh_ssh_app/services/open_keychain.dart';
@@ -130,11 +131,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
       await Future.wait([_loadConnections(), _loadIdentityOptions(), _initConnectionType()]);
       final profile = widget.autoProfile;
       if (mounted && profile != null) _onSavedConnectionTap(profile);
-    } catch (_) {
-      if (mounted && widget.onBackgroundResult != null) {
+    } catch (error) {
+      if (!mounted) return;
+      if (widget.onBackgroundResult != null) {
         _finishBackground(null);
       } else {
-        rethrow;
+        setState(() => _error = 'Не удалось загрузить параметры подключения: $error');
       }
     }
   }
@@ -211,29 +213,27 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   void _selectIdentitiesForTarget() {
-    final fallback = _availableIdentities.length == 1
-        ? [_availableIdentities.single.id]
-        : <String>[];
-    if (_connectionType == ConnectionType.local) {
-      _selectedIdentityIds = [];
-      return;
-    }
+    SavedConnection? saved;
     try {
       final formatted = ConnectionTarget.parse(
         _targetController.text,
         _connectionType,
       ).formatted;
-      final saved = _savedConnections
-          .where(
-            (connection) =>
-                connection.connectionType == _connectionType &&
-                connection.target == formatted,
-          )
+      saved = _savedConnections
+          .where((connection) =>
+              connection.connectionType == _connectionType &&
+              connection.target == formatted)
           .firstOrNull;
-      _selectedIdentityIds = List.of(saved?.identityIds ?? fallback);
     } on FormatException {
-      _selectedIdentityIds = fallback;
+      // Target entry is incomplete.
     }
+    _selectedIdentityIds = selectConnectionIdentities(
+      type: _connectionType,
+      target: _targetController.text,
+      availableIds: _availableIdentities.map((key) => key.id),
+      saved: saved,
+      scroll: widget.scrollTmux != null,
+    );
   }
 
   Future<void> _openSettings() async {
@@ -435,7 +435,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
       }
     });
 
-    _persistLastConnectionType(connectionType);
+    unawaited(_persistLastConnectionType(connectionType).catchError((Object error) {
+      ScrollDiag.event('CONNECT_SETTINGS_WRITE_FAILED');
+    }));
+    ScrollDiag.event('CONNECT_PREPARE');
 
     try {
       final keys = await KeyStorage.instance.listKeys();
@@ -443,6 +446,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
           ? await OpenKeychainStorage.instance.listKeys()
           : const <OpenKeychainKey>[];
       final available = availableIdentities(keys, openKeychainKeys);
+      if (scroll && connectionType != ConnectionType.local && selectedIdentityIds.isEmpty) {
+        throw StateError('Для подключения нужен SSH-ключ. Выберите ключ в настройках подключения или отсканируйте свежий QR.');
+      }
+      ScrollDiag.event('CONNECT_IDENTITIES', selectedIdentityIds.length);
       if (selectedIdentityIds.any(
         (id) => !available.any((key) => key.id == id),
       )) {
@@ -484,10 +491,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
       if (Platform.isAndroid) {
         if (widget.ensureService case final ensure?) {
-          await ensure();
+          await ensure().timeout(const Duration(seconds: 45));
         } else {
-          await ensureScrollServiceStarted(activityAttached: !scroll);
+          await ensureScrollServiceStarted(activityAttached: !scroll)
+              .timeout(const Duration(seconds: 45));
         }
+        ScrollDiag.event('CONNECT_SERVICE_READY');
 
         // Send connect command via IPC and wait for connected event
         final completer = Completer<SshSessionInfo>();
@@ -498,6 +507,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           try {
             final event = ServiceEvent.decode(data);
             if (event is ConnectedEvent && event.connectRequest == request) {
+              ScrollDiag.event('CONNECT_SESSION_ALLOCATED');
               FlutterForegroundTask.removeTaskDataCallback(onData);
               if (!completer.isCompleted) {
                 completer.complete(
@@ -519,6 +529,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 );
               }
             } else if (event is ErrorEvent && event.connectRequest == request) {
+              ScrollDiag.event('CONNECT_SERVICE_ERROR');
               FlutterForegroundTask.removeTaskDataCallback(onData);
               if (!completer.isCompleted) {
                 completer.completeError(Exception(event.message));
@@ -529,38 +540,49 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
         if (!mounted) return;
         FlutterForegroundTask.addTaskDataCallback(onData);
-        if (widget.onBackgroundResult != null) {
-          _cancelBackgroundWait = () {
-            FlutterForegroundTask.removeTaskDataCallback(onData);
-            if (!completer.isCompleted) completer.completeError(StateError('Background UI disposed'));
-          };
-        }
-        FlutterForegroundTask.sendDataToTask(
-          ConnectCommand(
-            connectionType: connectionType,
-            kind: kind,
-            keysOnly: scroll && connectionType != ConnectionType.local,
-            tmuxSession: tmuxName,
-            hostKey: pinned?.hostKey,
-            connectRequest: request,
-            endpointId: endpointId,
-            username: username,
-            displayName: displayName,
-            keyNames: selectedKeyNames,
-            identityIds: selectedIdentityIds,
-            openKeychainKeys: selectedExternalKeys,
-            relayUrls: relayUrls,
-            extraRelayUrls: extraRelayUrls,
-            host: sshHost,
-            sshPort: sshPort,
-          ).encode(),
+        _cancelBackgroundWait = () {
+          FlutterForegroundTask.removeTaskDataCallback(onData);
+          if (!completer.isCompleted) {
+            completer.completeError(StateError('Connection UI disposed'));
+          }
+        };
+        // Install the bounded wait before sending, so even synchronous IPC
+        // failure or a late reply cannot leave the callback registered.
+        final response = completer.future.timeout(
+          const Duration(seconds: 45),
+          onTimeout: () {
+            ScrollDiag.event('CONNECT_REPLY_TIMEOUT');
+            throw StateError('SSH-сервис не ответил. Повторите подключение.');
+          },
         );
-
         final SshSessionInfo sessionInfo;
         try {
-          sessionInfo = widget.onBackgroundResult != null
-              ? await completer.future
-              : await completer.future.timeout(const Duration(seconds: 22));
+          ScrollDiag.event('CONNECT_REQUEST_SENT');
+          try {
+            FlutterForegroundTask.sendDataToTask(
+              ConnectCommand(
+                connectionType: connectionType,
+                kind: kind,
+                keysOnly: scroll && connectionType != ConnectionType.local,
+                tmuxSession: tmuxName,
+                hostKey: pinned?.hostKey,
+                connectRequest: request,
+                endpointId: endpointId,
+                username: username,
+                displayName: displayName,
+                keyNames: selectedKeyNames,
+                identityIds: selectedIdentityIds,
+                openKeychainKeys: selectedExternalKeys,
+                relayUrls: relayUrls,
+                extraRelayUrls: extraRelayUrls,
+                host: sshHost,
+                sshPort: sshPort,
+              ).encode(),
+            );
+          } catch (error, stack) {
+            if (!completer.isCompleted) completer.completeError(error, stack);
+          }
+          sessionInfo = await response;
         } finally {
           _cancelBackgroundWait = null;
           FlutterForegroundTask.removeTaskDataCallback(onData);
@@ -678,6 +700,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _connect() async {
+    if (_scanning || _pairing || _connecting) return;
     if (_connectionType == ConnectionType.local) {
       await _connectTo(
         '',
@@ -729,11 +752,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _overrideRelays = conn.overrideRelays;
       _useDefaultRelays = conn.useDefaultRelays;
       _customRelayUrls = List.of(conn.customRelayUrls);
-      _selectedIdentityIds = List.of(
-        conn.identityIds ??
-            (_availableIdentities.length == 1
-                ? [_availableIdentities.single.id]
-                : <String>[]),
+      if (conn.tmuxSession != null) _tmux.text = conn.tmuxSession!;
+      _selectedIdentityIds = selectConnectionIdentities(
+        type: conn.connectionType,
+        target: conn.target,
+        availableIds: _availableIdentities.map((key) => key.id),
+        saved: conn,
+        scroll: widget.scrollTmux != null,
       );
       _identitySelectionEdited = true;
     });
@@ -1028,7 +1053,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
             const SizedBox(height: 8),
           ],
           FilledButton(
-            onPressed: _connecting || _pairing ? null : _connect,
+            onPressed: _connecting || _pairing || _scanning ? null : _connect,
             child: _connecting
                 ? const SizedBox(
                     height: 20,
