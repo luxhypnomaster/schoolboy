@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:iroh_ssh_app/services/scroll_diag.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -280,15 +281,17 @@ class SshSessionService extends TaskHandler {
     session.uiAttached = !command.keysOnly;
     _sessions[sessionId] = session;
 
+    if (command.keysOnly) {
+      _pendingStarts.add(sessionId);
+      Timer(const Duration(seconds: 60), () {
+        if (_pendingStarts.remove(sessionId)) unawaited(session.disconnect());
+      });
+    }
     for (final request in key == null ? [command] : (_pendingConnections[key] ?? [command])) {
       _replyConnected(sessionId, session, request);
     }
     _updateNotification();
-    if (command.keysOnly) {
-      _pendingStarts.add(sessionId);
-    } else {
-      session.connect();
-    }
+    if (!command.keysOnly) session.connect();
   }
 
   void _replyConnected(String sessionId, BackgroundSession session, ConnectCommand command) {
