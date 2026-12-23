@@ -321,20 +321,29 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _error = null;
     });
     try {
+      final profiles = await ConnectionStorage.instance.list();
+      if (profiles.any((profile) =>
+          profile.connectionType == ConnectionType.iroh &&
+          profile.endpointId == qr.endpoint &&
+          profile.hostKey != null &&
+          profile.hostKey != qr.hostKey)) {
+        throw const FormatException('Ключ SSH-хоста отличается от сохранённого.');
+      }
       final keys = KeyStorage.instance;
       final name = '${qr.username}-${qr.endpoint}';
       final existing = (await keys.listKeys()).where((key) => key.name == name).firstOrNull;
       final key = existing ?? await keys.generateKey(name);
-      await registerSchoolboyKey(qr, key);
-      if (!mounted) return;
+      final registered = await registerSchoolboyKey(qr, key);
       final profile = SavedConnection(
         target: qr.target,
+        name: qr.name,
         identityIds: [localIdentityId(name)],
         hostKey: qr.hostKey,
         tmuxSession: qr.tmux,
         irohPort: qr.port,
       );
-      await _connectTo(qr.target, pairedProfile: profile);
+      if (registered) await ConnectionStorage.instance.save(profile);
+      if (mounted) await _connectTo(qr.target, pairedProfile: profile);
     } on PairingRejected {
       if (mounted) setState(() => _error = 'Сопряжение отклонено. Откройте свежий QR на ноутбуке.');
     } on FormatException catch (error) {
@@ -1117,7 +1126,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 title: Text(
                   conn.connectionType == ConnectionType.local
                       ? 'Local'
-                      : conn.username,
+                      : conn.name ?? conn.username,
                 ),
                 subtitle: Text(
                   _subtitleForConnection(conn),
