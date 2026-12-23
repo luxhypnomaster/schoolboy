@@ -16,8 +16,9 @@ echo '{"preserve":true}' > /home/student/.pi/agent/models.json
 for cmd in ollama qrencode ssh-keyscan tmux; do
   printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/$cmd"
 done
-printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/schoolboy-pair-wire
-chmod +x /usr/local/bin/schoolboy-pair-wire
+mkdir -p /usr/local/libexec/schoolboy
+printf '#!/bin/sh\nexit 0\n' > /usr/local/libexec/schoolboy/schoolboy-pair-wire
+chmod +x /usr/local/libexec/schoolboy/schoolboy-pair-wire
 cat > "$tmp/bin/systemctl" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
