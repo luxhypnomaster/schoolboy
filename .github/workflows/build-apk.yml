@@ -226,6 +226,18 @@ jobs:
           cargo build --locked --manifest-path rust/Cargo.toml --example scroll_compat
           "$RUNNER_TEMP/fixture/bin/python" scripts/test-iroh-compat.py \
             "$RUNNER_TEMP/iroh-ssh.linux" rust/target/debug/examples/scroll_compat
+      - name: Test the released Schoolboy R7 transport
+        if: github.ref == 'refs/heads/integration/scroll-next'
+        run: |
+          r7="$RUNNER_TEMP/schoolboy-r7"
+          mkdir "$r7"
+          curl -fsSL --retry 2 -o "$r7/kit.tar.gz" \
+            https://github.com/luxhypnomaster/schoolboy/releases/download/schoolboy-linux-iroh-1.3.0-r7/schoolboy-linux-iroh-1.3.0-r7.tar.gz
+          echo "22f68969ba505a30c5e0b32f2ceb04a9ed9d505bb87867d0038194d392d142dd  $r7/kit.tar.gz" | sha256sum --strict -c
+          tar -xzf "$r7/kit.tar.gz" -C "$r7" ./iroh-ssh
+          "$RUNNER_TEMP/fixture/bin/python" scripts/test-iroh-compat.py \
+            "$r7/iroh-ssh" rust/target/debug/examples/scroll_compat \
+            --expected-sha256 df070ac6172eba1efe4b3cef5643dbc234f3f3e294e618913a47698721a3dea4
 
   android-update:
     if: (inputs.update_only || (inputs.publish && !inputs.r2)) && !inputs.baseline && inputs.publish_run == ''
@@ -285,8 +297,10 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -writable-system
-          script: scripts/test-scroll-update.sh "$SCROLL_PROBE_A" "$SCROLL_PROBE_B"
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -writable-system -camera-back emulated
+          script: |
+            scripts/test-scroll-update.sh "$SCROLL_PROBE_A" "$SCROLL_PROBE_B"
+            bash scripts/test-scroll-overlay-qr.sh
 
   linux-kit:
     if: inputs.r2 && !inputs.baseline && !inputs.update_only && inputs.publish_run == ''

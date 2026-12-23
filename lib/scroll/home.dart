@@ -361,7 +361,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _notice(message['error'].toString());
     } else if (!widget.overlay && message['scroll'] == 'activated') {
       final waiting = _overlayActivated;
-      if (transaction == _handoffId && waiting != null && !waiting.isCompleted) waiting.complete();
+      if (transaction == _handoffId && waiting != null && !waiting.isCompleted) {
+        ScrollDiag.event('OVERLAY_ACTIVATED');
+        waiting.complete();
+      }
     }
   }
 

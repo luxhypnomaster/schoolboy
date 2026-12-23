@@ -2,9 +2,12 @@ package com.github.futpib.iroh_ssh_app
 
 import android.content.Intent
 import com.pravera.flutter_foreground_task.FlutterForegroundTaskPlugin
+import flutter.overlay.window.flutter_overlay_window.WindowSetup
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BasicMessageChannel
+import io.flutter.plugin.common.JSONMessageCodec
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
@@ -14,9 +17,11 @@ class MainActivity : FlutterFragmentActivity() {
 
 
     companion object {
+        internal const val OVERLAY_MESSAGE_CHANNEL = "x-slayer/overlay_messenger"
         private var lifecycleListenerRegistered = false
         private var launchOwner: MainActivity? = null
         private var activeActivity: MainActivity? = null
+        internal fun hasActivity(): Boolean = activeActivity != null
         fun cancelOverlayOperation() {
             activeActivity?.scrollChannel?.invokeMethod("overlayEmergencyClosed", null)
         }
@@ -69,6 +74,11 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        // The pinned plugin registers on both engines and overwrites its static
+        // messenger. OverlayService must forward messages to this Activity.
+        WindowSetup.getInstance().setMessenger(
+            BasicMessageChannel<Any>(messenger, OVERLAY_MESSAGE_CHANNEL, JSONMessageCodec.INSTANCE)
+        )
         ScrollDiagnostics.record(this, "ACTIVITY_ENGINE_CREATE")
         ScrollDiagnostics.register(messenger, this)
         AppUpdates.register(messenger, this)

@@ -86,11 +86,10 @@ def check(port, identity, fingerprint):
     )
 
 
-def main(test, binary, client_path):
+def main(test, binary, client_path, expected_sha256):
     os.umask(0o077)
-    expected = '6e39a6b22f14d683598600350ca642d3b67fd0b0a2f2a7b29928ad6cdf032826'
     actual = hashlib.sha256(binary.read_bytes()).hexdigest()
-    if expected != actual:
+    if expected_sha256 != actual:
         raise RuntimeError('Unexpected Linux server SHA-256')
     version = subprocess.check_output([binary, 'version'], text=True).strip()
     if version != 'iroh-ssh version 0.2.12':
@@ -141,8 +140,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('server', type=pathlib.Path)
     parser.add_argument('client', type=pathlib.Path)
+    parser.add_argument(
+        '--expected-sha256',
+        default='6e39a6b22f14d683598600350ca642d3b67fd0b0a2f2a7b29928ad6cdf032826',
+    )
     args = parser.parse_args()
     scratch = pathlib.Path(os.environ.get('RUNNER_TEMP', root / 'build'))
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='scroll-compat-', dir=scratch) as name:
-        main(pathlib.Path(name), args.server.resolve(), args.client.resolve())
+        main(pathlib.Path(name), args.server.resolve(), args.client.resolve(), args.expected_sha256)

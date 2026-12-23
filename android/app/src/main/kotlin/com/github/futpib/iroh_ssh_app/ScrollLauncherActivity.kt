@@ -12,8 +12,8 @@ class ScrollLauncherActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val engine = FlutterEngineCache.getInstance().get("myCachedEngine")
-        if (OverlayService.isRunning && engine != null) {
-            BasicMessageChannel<Any>(engine.dartExecutor, "x-slayer/overlay_messenger", JSONMessageCodec.INSTANCE)
+        if (OverlayService.isRunning && engine != null && MainActivity.hasActivity()) {
+            BasicMessageChannel<Any>(engine.dartExecutor, MainActivity.OVERLAY_MESSAGE_CHANNEL, JSONMessageCodec.INSTANCE)
                 .send(mapOf("scroll" to "showExisting"))
         } else {
             startActivity(Intent(this, MainActivity::class.java).apply {
