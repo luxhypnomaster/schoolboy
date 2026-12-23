@@ -1509,10 +1509,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               child: SafeArea(
                 // WindowManager already anchors the floating panel immediately
                 // below the status bar; do not apply a second top inset.
-                top: !_floating,
-                bottom: !_floating,
+                top: !widget.overlay && !_floating,
+                bottom: !widget.overlay && !_floating,
                 minimum: EdgeInsets.only(
-                  top: _floating ? 0 : MediaQuery.viewPaddingOf(context).top,
+                  top: widget.overlay || _floating ? 0 : MediaQuery.viewPaddingOf(context).top,
                 ),
                 child: Column(
                   children: [
