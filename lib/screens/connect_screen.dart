@@ -740,7 +740,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     );
 
     if (confirmed == true) {
-      await ConnectionStorage.instance.delete(connection.target);
+      await ConnectionStorage.instance.deleteProfile(connection.profileId);
       await _loadConnections();
     }
   }

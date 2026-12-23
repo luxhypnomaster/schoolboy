@@ -7,6 +7,15 @@ import 'package:path_provider/path_provider.dart';
 
 class SavedConnection {
   final String target;
+  final String profileId;
+  final String? name;
+  final String? colorScheme;
+
+  String get displayName => name ?? target;
+
+  static String _defaultId(ConnectionType type, String target, String? tmux) =>
+      base64Url.encode(utf8.encode(jsonEncode([type.name, target, tmux])));
+
   final ConnectionType connectionType;
   final bool overrideRelays;
   final bool useDefaultRelays;
@@ -18,6 +27,9 @@ class SavedConnection {
 
   SavedConnection({
     required this.target,
+    String? profileId,
+    this.name,
+    this.colorScheme,
     this.connectionType = ConnectionType.iroh,
     this.overrideRelays = false,
     this.useDefaultRelays = true,
@@ -26,7 +38,7 @@ class SavedConnection {
     this.hostKey,
     this.tmuxSession,
     this.irohPort,
-  });
+  }) : profileId = profileId ?? _defaultId(connectionType, target, tmuxSession);
 
   String get username {
     if (connectionType == ConnectionType.local) return '';
@@ -70,6 +82,9 @@ class SavedConnection {
 
   Map<String, dynamic> toJson() => {
     'target': target,
+    'profileId': profileId,
+    if (name != null) 'name': name,
+    if (colorScheme != null) 'colorScheme': colorScheme,
     'connectionType': connectionType.name,
     'overrideRelays': overrideRelays,
     'useDefaultRelays': useDefaultRelays,
@@ -88,6 +103,9 @@ class SavedConnection {
     if (json.containsKey('useDefaultRelays')) {
       return SavedConnection(
         target: json['target'] as String,
+        profileId: json['profileId'] as String?,
+        name: json['name'] as String?,
+        colorScheme: json['colorScheme'] as String?,
         connectionType: connectionType,
         overrideRelays: json['overrideRelays'] as bool? ?? false,
         useDefaultRelays: json['useDefaultRelays'] as bool? ?? true,
@@ -106,6 +124,9 @@ class SavedConnection {
     if (oldRelayUrls.isNotEmpty) {
       return SavedConnection(
         target: json['target'] as String,
+        profileId: json['profileId'] as String?,
+        name: json['name'] as String?,
+        colorScheme: json['colorScheme'] as String?,
         connectionType: connectionType,
         useDefaultRelays: false,
         customRelayUrls: oldRelayUrls,
@@ -155,13 +176,19 @@ class ConnectionStorage {
   Future<void> save(SavedConnection connection) async {
     final connections = await list();
     final existing = connections.indexWhere(
-      (c) => c.target == connection.target,
+      (c) => c.profileId == connection.profileId,
     );
     if (existing >= 0) {
       connections[existing] = connection;
     } else {
       connections.insert(0, connection);
     }
+    await _write(connections);
+  }
+
+  Future<void> deleteProfile(String profileId) async {
+    final connections = await list();
+    connections.removeWhere((c) => c.profileId == profileId);
     await _write(connections);
   }
 
