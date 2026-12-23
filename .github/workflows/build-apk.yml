@@ -2,7 +2,7 @@ name: Build Scroll APK
 
 on:
   push:
-    branches: [prep/scroll-ui-feedback, main, fix/scroll-clipboard-01-r1]
+    branches: [prep/scroll-ui-feedback, main, fix/scroll-clipboard-01-r1, fix/scroll-overlay-input-01]
     paths:
       - '**'
   workflow_dispatch:
@@ -40,7 +40,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: scroll-apk-${{ inputs.update_only && 'android-update' || inputs.publish_run != '' && 'recover-publication' || (inputs.baseline && 'baseline' || 'scroll') }}
+  group: scroll-apk-${{ github.ref_name }}-${{ inputs.update_only && 'android-update' || inputs.publish_run != '' && 'recover-publication' || (inputs.baseline && 'baseline' || 'scroll') }}
 
 jobs:
   build:
@@ -214,7 +214,7 @@ jobs:
       - name: Test SSH, PTY and persistent endpoints with the exact server
         run: |
           flutter pub get --enforce-lockfile
-          flutter test test/scroll_feedback_test.dart test/scroll_terminal_test.dart test/scroll_text_test.dart test/shell_ready_test.dart
+          flutter test test/scroll_feedback_test.dart test/scroll_terminal_test.dart test/scroll_text_test.dart test/shell_ready_test.dart test/scroll_overlay_input_test.dart test/scroll_multisession_test.dart test/scroll_history_page_test.dart test/scroll_clipboard_focus_test.dart test/scroll_overlay_message_test.dart
           python3 -m venv "$RUNNER_TEMP/fixture"
           "$RUNNER_TEMP/fixture/bin/pip" install paramiko==5.1.0
           curl -fsSL --retry 2 -o "$RUNNER_TEMP/iroh-ssh.linux" \
