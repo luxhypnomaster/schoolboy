@@ -7,7 +7,7 @@ void main() {
     try {
       final lines = List.generate(4003, (i) => i % 17 == 0 ? '' : 'line $i');
       final file = File('${dir.path}/snapshot');
-      await file.writeAsString(lines.join('\n') + '\n');
+      await file.writeAsString("${lines.join('\n')}\n");
       final pages = <String>[];
       for (final start in [-6000, -4000, -2000]) {
         final command = historyPageCommand('scroll_1', start, start + 1999)
