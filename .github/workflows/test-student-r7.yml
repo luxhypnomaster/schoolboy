@@ -1,0 +1,29 @@
+name: Student R7 regression
+on:
+  push:
+    branches: [feat/student-r7-adaptation]
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax and isolation
+        run: |
+          cd linux/student
+          bash -n student install.sh install-universal.sh
+          python3 -m py_compile student-pair
+          grep -F 'account=student' student
+          grep -F 'model=student96:latest' student
+          grep -F 'iroh_unit=$(unit_for student-iroh.service' student
+          grep -F '"type": "scroll-agent"' student-pair
+          grep -F 'proc.stat().st_uid != UID' student-pair
+          grep -F 'Icon=student' student.desktop
+          grep -F 'User=student' student-iroh.service
+          ! grep -E 'systemctl restart|ollama pull|apt-get' install-universal.sh
+          for f in student install.sh install-universal.sh; do bash -n "$f"; done
+      - name: Package integrity
+        run: |
+          cd linux/student
+          test -s student.png
+          test -s SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
