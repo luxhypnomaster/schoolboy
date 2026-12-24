@@ -283,6 +283,7 @@ jobs:
           printf '%s' "$SCROLL_KEYSTORE" | base64 --decode > "$SCROLL_KEYSTORE_PATH"
           unset SCROLL_KEYSTORE
           if [[ "$GITHUB_REF" == refs/heads/integration/scroll-modular-next ]]; then
+            git fetch --no-tags --depth=1 origin 9ecb05832231ad2cac60c365a7d4ab234e441247
             git worktree add --detach "$RUNNER_TEMP/scroll-base" 9ecb05832231ad2cac60c365a7d4ab234e441247
             (cd "$RUNNER_TEMP/scroll-base" && scripts/build-scroll.sh 0.1.22 24 "$RUNNER_TEMP/scroll-a")
             echo "SCROLL_PROBE_A=$RUNNER_TEMP/scroll-a/scroll-0.1.22-x86_64.apk" >> "$GITHUB_ENV"
