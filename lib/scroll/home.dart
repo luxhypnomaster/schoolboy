@@ -40,6 +40,9 @@ class ScrollHome extends StatefulWidget {
 
 class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   final _viewport = GlobalKey<ScrollTerminalState>();
+  final _headerGeometryKey = GlobalKey();
+  String? _lastHeaderGeometry;
+  bool _headerGeometryPending = false;
   var _terminalTab = GlobalKey<TerminalTabState>();
   Terminal? _history;
   Terminal? _liveMirror;
@@ -1405,7 +1408,37 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
+  void _scheduleHeaderGeometry() {
+    if (!widget.overlay || !_expanded || _headerGeometryPending) return;
+    _headerGeometryPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _headerGeometryPending = false;
+      if (!mounted || !_expanded) return;
+      final headerContext = _headerGeometryKey.currentContext;
+      final box = headerContext?.findRenderObject();
+      if (headerContext == null || box is! RenderBox || !box.hasSize) return;
+      final localY = box.localToGlobal(Offset.zero).dy.round();
+      final height = box.size.height.round();
+      final inset = MediaQuery.viewPaddingOf(headerContext).top.round();
+      try {
+        final position = await FlutterOverlayWindow.getOverlayPosition();
+        if (!mounted) return;
+        final windowY = position.y.round();
+        final signature = '$windowY/$localY/$height/$inset';
+        if (_lastHeaderGeometry == signature) return;
+        _lastHeaderGeometry = signature;
+        ScrollDiag.event('HEADER_WINDOW_PARAM_Y_DP', windowY);
+        ScrollDiag.event('HEADER_LOCAL_Y_DP', localY);
+        ScrollDiag.event('HEADER_HEIGHT_DP', height);
+        ScrollDiag.event('HEADER_VIEW_INSET_DP', inset);
+      } catch (_) {
+        // Geometry diagnostics must never interfere with terminal operation.
+      }
+    });
+  }
+
   Widget _chrome(Terminal? terminal) {
+    _scheduleHeaderGeometry();
     _liveTerminal = terminal;
     final showStrip = widget.overlay && _floating && !_expanded && _menuDepth == 0;
     final hidePanel = showStrip;
@@ -1434,14 +1467,15 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               child: SafeArea(
                 // WindowManager already anchors the floating panel immediately
                 // below the status bar; do not apply a second top inset.
-                top: !_floating,
+                top: !widget.overlay,
                 bottom: !_floating,
                 minimum: EdgeInsets.only(
-                  top: _floating ? 0 : MediaQuery.viewPaddingOf(context).top,
+                  top: widget.overlay ? 0 : MediaQuery.viewPaddingOf(context).top,
                 ),
                 child: Column(
                   children: [
                     GestureDetector(
+                      key: _headerGeometryKey,
                       behavior: HitTestBehavior.opaque,
                       child: Row(
                         children: [
