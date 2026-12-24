@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: [master, integration/scroll-next, integration/scroll-modular-next, module/connection/pairing-reg-01, fix/scroll-history-reg-01, fix/scroll-live-01]
+    branches: [master, integration/scroll-next, integration/scroll-modular-next, module/connection/pairing-reg-01, fix/scroll-history-reg-01, fix/scroll-live-01, fix/scroll-header-native-02]
   pull_request:
     branches: [master]
 

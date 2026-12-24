@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
 import 'edge_handle.dart';
+import 'clipboard.dart';
 
 class ScrollAndroid {
   static const _channel = MethodChannel('schoolboy/scroll');
@@ -56,6 +57,15 @@ class ScrollAndroid {
         x: 0, y: y, width: w, height: h, enableDrag: false,
       );
       if (updated != true) throw PlatformException(code: 'overlay_resize_failed');
+      if (!edgeAnchor && Platform.isAndroid) {
+        final geometry = await ScrollClipboard.channel.invokeListMethod<int>('anchorExpandedOverlay', {'expanded': true});
+        if (geometry != null && geometry.length == 4) {
+          ScrollDiag.event('WINDOW_INSET_TOP_PX', geometry[0]);
+          ScrollDiag.event('WINDOW_PARAM_Y_PX', geometry[1]);
+          ScrollDiag.event('WINDOW_GRAVITY', geometry[2]);
+          ScrollDiag.event('WINDOW_FIT_INSETS', geometry[3]);
+        }
+      }
     } else if (allowCreate) {
       await FlutterOverlayWindow.showOverlay(
         width: w, height: h, alignment: OverlayAlignment.topRight,
