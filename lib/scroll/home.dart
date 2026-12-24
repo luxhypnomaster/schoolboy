@@ -49,11 +49,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Terminal? _history;
   int _historyStart = -2000;
   bool _historyAtStart = false;
-  Terminal? _liveMirror;
-  String? _lastCapture;
-  Timer? _outputPoll;
   bool _sendingDraft = false;
-  bool _pollingOutput = false;
   bool _readingHistory = false;
   bool _zooming = false;
   final _draft = TextEditingController();
@@ -511,7 +507,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _retry?.cancel();
     _stable?.cancel();
     _resizeTimer?.cancel();
-    _outputPoll?.cancel();
     _draft.dispose();
     ScrollAndroid.listen((_) async => null);
     super.dispose();
@@ -668,7 +663,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _gesturing = false;
     });
     await _resize();
-    if (expanded) unawaited(_pollCurrentOutput());
   }
 
   Future<String?> _scanInActivity() => _activityOperation('scanQr');
@@ -831,8 +825,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     setState(() {
       _session = session;
       _history = null;
-      _liveMirror = null;
-      _lastCapture = null;
       _ready = false;
       _connecting = true;
       _selecting = false;
@@ -866,7 +858,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     });
     _save();
     ScrollDiag.event('HOME_READY_STATE');
-    _outputPoll ??= Timer.periodic(const Duration(seconds: 5), (_) => unawaited(_pollCurrentOutput()));
     _stable?.cancel();
     _stable = Timer(const Duration(seconds: 30), () => _retries = 0);
     final list = await ConnectionStorage.instance.list();
@@ -1539,7 +1530,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         _history = history;
         _historyStart = -2000;
         _historyAtStart = historyLineCount(text) < historyPageSize;
-        _liveMirror = null;
         _readingHistory = false;
       });
       WidgetsBinding.instance.addPostFrameCallback(
@@ -1593,47 +1583,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     return snapshot;
   }
 
-  void _onScrollOutput() {
-    // The SSH stream is the primary live view; a recent tmux capture is
-    // only a watchdog fallback for output that didn't arrive via the stream.
-    if (!mounted || _liveMirror == null || _selecting ||
-        _viewport.currentState?.followingLive == false) { return; }
-    setState(() => _liveMirror = null);
-    _lastCapture = null;
-  }
-
-  Future<void> _pollCurrentOutput() async {
-    final tab = _terminalTab.currentState;
-    if (!mounted || !_expanded || _menuDepth != 0 || !_ready ||
-        _history != null || _selecting || _pollingOutput || _readingHistory ||
-        _prefs.tmux.isEmpty || tab == null || tab.historyBusy ||
-        _viewport.currentState?.followingLive == false) { return; }
-    final lastOutput = tab.lastOutputAt;
-    if (lastOutput != null && DateTime.now().difference(lastOutput) < const Duration(seconds: 5)) return;
-    _pollingOutput = true;
-    try {
-      final captured = await tab.captureHistory(recent: true);
-      if (!mounted || tab != _terminalTab.currentState || !_ready || !_expanded ||
-          _history != null || _selecting || _readingHistory || _menuDepth != 0 ||
-          tab.lastOutputAt != lastOutput || _viewport.currentState?.followingLive == false ||
-          captured.isEmpty || captured == _lastCapture) { return; }
-      _lastCapture = captured;
-      setState(() => _liveMirror = _snapshot(captured));
-    } catch (_) {
-      // Preserve current live output on a failed watchdog query. Manual
-      // history still reports its own error and is never replaced by polling.
-    } finally {
-      _pollingOutput = false;
-    }
-  }
-
   void _live() {
     _viewport.currentState?.clearSelection();
-    setState(() { _history = null; _liveMirror = null; _lastCapture = null; });
+    setState(() { _history = null; });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _viewport.currentState?.toLive();
-      unawaited(_pollCurrentOutput());
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -1716,7 +1671,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                           Expanded(
                             child: Text(
                               _history == null
-                                  ? (_liveMirror != null ? '$_agentName · $_status · tmux' : '$_agentName · $_status')
+                                  ? '$_agentName · $_status'
                                   : '$_agentName · История tmux',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1746,11 +1701,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                 if (terminal != null)
                                   ScrollTerminal(
                                     key: _viewport,
-                                    terminal: _history ?? _liveMirror ?? terminal,
+                                    terminal: _history ?? terminal,
                                     resize:
                                         _history == null && !hidePanel && _menuDepth == 0 && !_gesturing && !_zooming,
                                     fontSize: _prefs.fontSize,
-                                    onOlder: _history != null ? _olderHistory : _openHistory,
+                                    onOlder: _history != null ? _olderHistory : null,
                                     onNewer: _history != null ? _newerHistory : null,
                                     onZoom: (size) => setState(() {
                                       _zooming = true;
@@ -1889,7 +1844,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               onDisconnected: () {},
               scrollBuilder: (_, terminal, _) => _chrome(terminal),
               onShellReady: () => _onReady(session),
-              onScrollOutput: _onScrollOutput,
               onConnectionClosed: (reason) => _onClosed(session, reason),
               onConnectionError: (reason) =>
                   _onClosed(session, reason, error: true),
