@@ -20,11 +20,24 @@ void main() {
       onNotice: (_) {},
     ))));
     await tester.pump();
+    final controller = tester.widget<TerminalView>(find.byType(TerminalView)).scrollController!;
+    final bottom = controller.position.maxScrollExtent;
+    expect(bottom, greaterThan(0));
     key.currentState!.enterHistory();
     await tester.pump();
     expect(key.currentState!.followingLive, isFalse);
+    final initial = controller.offset;
+    expect(initial, lessThan(bottom));
+    await tester.drag(find.byType(TerminalView), const Offset(0, 100));
+    await tester.pump();
+    final older = controller.offset;
+    expect(older, lessThan(initial));
+    await tester.drag(find.byType(TerminalView), const Offset(0, -60));
+    await tester.pump();
+    expect(controller.offset, greaterThan(older));
     key.currentState!.toLive();
     await tester.pump();
     expect(key.currentState!.followingLive, isTrue);
+    expect(controller.offset, controller.position.maxScrollExtent);
   });
 }
