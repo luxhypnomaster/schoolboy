@@ -1263,14 +1263,24 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
     return SizedBox(
       height: 18,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Row(
-          children: !_selecting && parts == null
-              ? buttons.map((button) => SizedBox(width: 56, child: button)).toList()
-              : buttons,
-        ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final normal = !_selecting && parts == null;
+          final buttonWidth = constraints.hasBoundedWidth
+              ? max(56.0, (constraints.maxWidth - 6) / 6)
+              : 56.0;
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: Row(
+              children: normal
+                  ? buttons
+                      .map((button) => SizedBox(width: buttonWidth, child: button))
+                      .toList()
+                  : buttons,
+            ),
+          );
+        },
       ),
     );
   }
