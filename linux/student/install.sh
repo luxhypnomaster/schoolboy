@@ -20,6 +20,33 @@ test -x /usr/local/libexec/schoolboy/schoolboy-pair-wire
 getent passwd student >/dev/null
 
 test -f student.png
+# Initialize SSH storage under Student's own UID without truncating keys.
+runuser -u student -- python3 - <<'PYSSH'
+import os, pwd, stat
+from pathlib import Path
+uid = os.geteuid()
+owner = pwd.getpwuid(uid)
+if owner.pw_name != "student":
+    raise RuntimeError("Expected student account")
+directory = Path(owner.pw_dir) / ".ssh"
+directory.mkdir(mode=0o700, exist_ok=True)
+flags = os.O_NOFOLLOW | os.O_CLOEXEC
+root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | flags)
+try:
+    if os.fstat(root).st_uid != uid:
+        raise RuntimeError("Invalid .ssh owner")
+    os.fchmod(root, 0o700)
+    fd = os.open("authorized_keys", os.O_CREAT | os.O_RDWR | os.O_NONBLOCK | flags, 0o600, dir_fd=root)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != uid or info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+            raise RuntimeError("Invalid authorized_keys owner or type")
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+finally:
+    os.close(root)
+PYSSH
 install -d -m 755 /usr/local/libexec/student /usr/local/bin \
   /usr/local/share/applications /usr/local/share/icons/hicolor/512x512/apps
 install -m 755 student-pair /usr/local/libexec/student/

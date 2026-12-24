@@ -27,8 +27,15 @@ export PATH="$tmp/mock:$PATH" STUDENT_TEST_LOG="$tmp/systemctl.log"
 export STUDENT_DESKTOP_USER=student
 # Use actual installer with simulated service manager, not a real Iroh endpoint.
 sha256sum /home/student/.config/student/iroh/key /home/student/.pi/agent/models.json /usr/local/libexec/schoolboy/schoolboy-pair-wire > "$tmp/before"
+test ! -e /home/student/.ssh
 bash install-universal.sh
+test "$(stat -c '%U:%G:%a' /home/student/.ssh)" = student:student:700
+test "$(stat -c '%U:%G:%a' /home/student/.ssh/authorized_keys)" = student:student:600
+test ! -s /home/student/.ssh/authorized_keys
+runuser -u student -- sh -c 'echo existing-key-fixture > "$HOME/.ssh/authorized_keys"'
+sha256sum /home/student/.ssh/authorized_keys >> "$tmp/before"
 bash install-universal.sh
+test "$(stat -c '%U:%G:%a' /home/student/.ssh/authorized_keys)" = student:student:600
 sha256sum -c "$tmp/before"
 ! grep -E '^(start|stop|restart) ' "$STUDENT_TEST_LOG"
 cmp student /usr/local/bin/student
