@@ -16,6 +16,7 @@ class ScrollTerminal extends StatefulWidget {
     required this.onSelection,
     required this.onNotice,
     this.fontSize = 13,
+    this.onAlternateHistory,
     this.onOlder,
     this.onNewer,
     this.onZoom,
@@ -28,6 +29,7 @@ class ScrollTerminal extends StatefulWidget {
   final ValueChanged<bool> onSelection;
   final ValueChanged<String> onNotice;
   final double fontSize;
+  final VoidCallback? onAlternateHistory;
   final VoidCallback? onOlder;
   final VoidCallback? onNewer;
   final ValueChanged<double>? onZoom;
@@ -63,11 +65,19 @@ class ScrollTerminalState extends State<ScrollTerminal> {
 
   void _scrollGesture(DragUpdateDetails details) {
     if (!_applicationScroll) {
+      if (widget.onAlternateHistory != null && !selecting &&
+          _terminal.isUsingAltBuffer && details.delta.dy > 0) {
+        widget.onAlternateHistory!.call();
+        return;
+      }
       _scrollBy(-details.delta.dy);
       return;
     }
     final render = _view.currentState?.renderTerminal;
     if (render == null || render.lineHeight <= 0) return;
+    final cell = render.getCellOffset(render.globalToLocal(details.globalPosition));
+    final position = CellOffset(cell.x.clamp(0, _terminal.viewWidth - 1),
+        (cell.y - _terminal.buffer.scrollBack).clamp(0, _terminal.viewHeight - 1));
     _wheelRemainder += details.delta.dy;
     while (_wheelRemainder.abs() >= render.lineHeight) {
       final up = _wheelRemainder > 0;
@@ -75,12 +85,13 @@ class ScrollTerminalState extends State<ScrollTerminal> {
       _terminal.mouseInput(
         up ? TerminalMouseButton.wheelUp : TerminalMouseButton.wheelDown,
         TerminalMouseButtonState.down,
-        const CellOffset(0, 0),
+        position,
       );
     }
   }
 
   void _down(PointerDownEvent event) {
+    if (event.down && _fingers.containsKey(event.pointer)) _resetTouches();
     _fingers[event.pointer] = event.position;
     if (_fingers.length == 2 && widget.onZoom != null) {
       final fingers = _fingers.values.toList();
@@ -109,6 +120,14 @@ class ScrollTerminalState extends State<ScrollTerminal> {
       _initialDistance = null;
       widget.onZoomEnd?.call();
     }
+  }
+
+  void _resetTouches() {
+    final zooming = _initialDistance != null;
+    _fingers.clear();
+    _initialDistance = null;
+    _stopDrag();
+    if (zooming) widget.onZoomEnd?.call();
   }
 
   Terminal get _terminal => widget.terminal;
@@ -435,8 +454,8 @@ class ScrollTerminalState extends State<ScrollTerminal> {
             _moveMarker();
           }
         },
-        onPanEnd: (_) => _stopDrag(),
-        onPanCancel: _stopDrag,
+        onPanEnd: (_) => _resetTouches(),
+        onPanCancel: _resetTouches,
         child: ClipRect(
           child: CustomPaint(
             foregroundPainter: _MarkerPainter(

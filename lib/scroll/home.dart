@@ -1523,6 +1523,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       }
       final text = await tab.captureHistory(start: -2000);
       if (!mounted || _terminalTab.currentState != tab) return;
+      ScrollDiag.event('SCROLL_HISTORY_LINES', historyLineCount(text));
       if (text.isEmpty) throw StateError('Empty history snapshot');
       final history = _snapshot(text);
       _viewport.currentState?.clearSelection();
@@ -1556,7 +1557,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     final previous = _history;
     if (tab == null || previous == null || _readingHistory || tab.historyBusy || _selecting) return;
     if (older && _historyAtStart) return;
-    if (!older && _historyStart == -2000) { _live(); return; }
+    if (!older && _historyStart == -2000) return;
     setState(() => _readingHistory = true);
     try {
       final start = _historyStart + (older ? -2000 : 2000);
@@ -1705,6 +1706,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                     resize:
                                         _history == null && !hidePanel && _menuDepth == 0 && !_gesturing && !_zooming,
                                     fontSize: _prefs.fontSize,
+                                    onAlternateHistory: _history == null ? _openHistory : null,
                                     onOlder: _history != null ? _olderHistory : null,
                                     onNewer: _history != null ? _newerHistory : null,
                                     onZoom: (size) => setState(() {
