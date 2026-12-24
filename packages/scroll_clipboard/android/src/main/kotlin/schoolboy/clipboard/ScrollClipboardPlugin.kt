@@ -13,6 +13,9 @@ import io.flutter.plugin.common.MethodChannel
 
 class ScrollClipboardPlugin : FlutterPlugin {
     private var channel: MethodChannel? = null
+    private var savedFitInsets: Int? = null
+    private var savedGravity: Int? = null
+    private var anchoredView: java.lang.ref.WeakReference<android.view.View>? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         val context = binding.applicationContext
@@ -42,10 +45,22 @@ class ScrollClipboardPlugin : FlutterPlugin {
                                     // Explicit screen coordinates: do not let WindowManager apply
                                     // a second status-bar inset to the plugin's absolute position.
                                     if (expanded) {
+                                        if (anchoredView?.get() !== view) {
+                                            savedFitInsets = params.fitInsetsTypes
+                                            savedGravity = params.gravity
+                                            anchoredView = java.lang.ref.WeakReference(view)
+                                        }
                                         params.setFitInsetsTypes(0)
                                         params.gravity = (params.gravity and Gravity.VERTICAL_GRAVITY_MASK.inv()) or Gravity.TOP
                                         params.y = top
                                         wm.updateViewLayout(view, params)
+                                    } else if (anchoredView?.get() === view) {
+                                        savedFitInsets?.let { params.setFitInsetsTypes(it) }
+                                        savedGravity?.let { params.gravity = it }
+                                        wm.updateViewLayout(view, params)
+                                        anchoredView = null
+                                        savedFitInsets = null
+                                        savedGravity = null
                                     }
                                     result.success(listOf(top, params.y, params.gravity, params.fitInsetsTypes))
                                 }

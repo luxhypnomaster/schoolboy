@@ -57,8 +57,8 @@ class ScrollAndroid {
         x: 0, y: y, width: w, height: h, enableDrag: false,
       );
       if (updated != true) throw PlatformException(code: 'overlay_resize_failed');
-      if (!edgeAnchor && Platform.isAndroid) {
-        final geometry = await ScrollClipboard.channel.invokeListMethod<int>('anchorExpandedOverlay', {'expanded': true});
+      if (Platform.isAndroid) {
+        final geometry = await ScrollClipboard.channel.invokeListMethod<int>('anchorExpandedOverlay', {'expanded': !edgeAnchor});
         if (geometry != null && geometry.length == 4) {
           ScrollDiag.event('WINDOW_INSET_TOP_PX', geometry[0]);
           ScrollDiag.event('WINDOW_PARAM_Y_PX', geometry[1]);
