@@ -54,6 +54,31 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   final _fingers = <int, Offset>{};
   double? _initialDistance;
   double _initialFont = 13;
+  double _wheelRemainder = 0;
+
+  // Route application-owned scrolling to the terminal protocol, not the
+  // local scrollback. Same policy as conduit_vt and andssh.
+  bool get _applicationScroll => widget.onOlder == null && !selecting &&
+      _terminal.mouseMode.reportScroll;
+
+  void _scrollGesture(DragUpdateDetails details) {
+    if (!_applicationScroll) {
+      _scrollBy(-details.delta.dy);
+      return;
+    }
+    final render = _view.currentState?.renderTerminal;
+    if (render == null || render.lineHeight <= 0) return;
+    _wheelRemainder += details.delta.dy;
+    while (_wheelRemainder.abs() >= render.lineHeight) {
+      final up = _wheelRemainder > 0;
+      _wheelRemainder += up ? -render.lineHeight : render.lineHeight;
+      _terminal.mouseInput(
+        up ? TerminalMouseButton.wheelUp : TerminalMouseButton.wheelDown,
+        TerminalMouseButtonState.down,
+        const CellOffset(0, 0),
+      );
+    }
+  }
 
   void _down(PointerDownEvent event) {
     _fingers[event.pointer] = event.position;
@@ -318,6 +343,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   }
 
   void _panStart(DragStartDetails details) {
+    _wheelRemainder = 0;
     if (!_valid()) return;
     final render = _view.currentState?.renderTerminal;
     if (render == null) return;
@@ -352,6 +378,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   }
 
   void _stopDrag() {
+    _wheelRemainder = 0;
     _autoScroll?.cancel();
     _autoScroll = null;
     _dragStart = null;
@@ -402,7 +429,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
         onPanUpdate: (details) {
           if (_initialDistance != null) return;
           if (_dragStart == null) {
-            _scrollBy(-details.delta.dy);
+            _scrollGesture(details);
           } else {
             _dragPosition = details.globalPosition;
             _moveMarker();
