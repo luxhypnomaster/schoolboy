@@ -1252,7 +1252,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       buttons = [
         _control('Копировать', _reportMenu),
         _control('Вставить', () => _paste(terminal)),
-        _control('⌨', () => _editDraft(terminal)),
+        _control('Ввод', () => _editDraft(terminal)),
         _control('Enter', _ready ? () => _enter(terminal) : null),
         _control(
           'Esc',
@@ -1266,7 +1266,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Row(children: buttons),
+        child: Row(
+          children: !_selecting && parts == null
+              ? buttons.map((button) => SizedBox(width: 56, child: button)).toList()
+              : buttons,
+        ),
       ),
     );
   }
