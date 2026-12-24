@@ -119,7 +119,9 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     final render = _view.currentState?.renderTerminal;
     if (render == null || !render.attached || !render.hasSize ||
         render.lineHeight <= 0 ||
-        _terminal.viewWidth <= 0 || _terminal.viewHeight <= 0) return;
+        _terminal.viewWidth <= 0 || _terminal.viewHeight <= 0) {
+      return;
+    }
     final cell = render.getCellOffset(render.globalToLocal(globalPosition));
     final row = cell.y - _terminal.buffer.scrollBack;
     // Scrollback cells aren't addresses in the remote application's screen.
@@ -151,7 +153,9 @@ class ScrollTerminalState extends State<ScrollTerminal> {
       final epoch = ++_gestureEpoch;
       _longPress = Timer(kLongPressTimeout, () {
         if (!mounted || epoch != _gestureEpoch || _fingers.length != 1 ||
-            _panning || _pinching) return;
+            _panning || _pinching) {
+          return;
+        }
         _longPressed = true;
         _mark(LongPressStartDetails(globalPosition: event.position));
       });
