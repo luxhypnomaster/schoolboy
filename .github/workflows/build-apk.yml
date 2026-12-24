@@ -2,7 +2,7 @@ name: Build Scroll APK
 
 on:
   push:
-    branches: [prep/scroll-ui-feedback, main]
+    branches: [prep/scroll-ui-feedback, main, integration/scroll-modular-next]
     paths:
       - '**'
   workflow_dispatch:
@@ -81,8 +81,8 @@ jobs:
         env:
           SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
           SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
-          VERSION_CODE: ${{ inputs.version_code || 17 }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref == 'refs/heads/integration/scroll-modular-next' && '0.1.23' || '0.1.15') }}
+          VERSION_CODE: ${{ inputs.version_code || (github.ref == 'refs/heads/integration/scroll-modular-next' && 25 || 17) }}
         run: |
           umask 077
           export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
@@ -163,8 +163,8 @@ jobs:
         env:
           R2: ${{ inputs.r2 }}
           GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
-          VERSION_CODE: ${{ inputs.version_code || 17 }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref == 'refs/heads/integration/scroll-modular-next' && '0.1.23' || '0.1.15') }}
+          VERSION_CODE: ${{ inputs.version_code || (github.ref == 'refs/heads/integration/scroll-modular-next' && 25 || 17) }}
         run: |
           tag="scroll-v$VERSION_NAME"
           source_commit=$(cat release/source-commit.txt)
@@ -240,7 +240,7 @@ jobs:
             --expected-sha256 df070ac6172eba1efe4b3cef5643dbc234f3f3e294e618913a47698721a3dea4
 
   android-update:
-    if: (inputs.update_only || (inputs.publish && !inputs.r2 && inputs.publish_run == '')) && !inputs.baseline
+    if: (inputs.update_only || (inputs.publish && !inputs.r2 && inputs.publish_run == '') || (github.event_name == 'push' && github.ref == 'refs/heads/integration/scroll-modular-next')) && !inputs.baseline
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -273,8 +273,8 @@ jobs:
           SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
           SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
           SCROLL_TARGET_PLATFORM: android-x64
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
-          VERSION_CODE: ${{ inputs.version_code || 17 }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref == 'refs/heads/integration/scroll-modular-next' && '0.1.23' || '0.1.15') }}
+          VERSION_CODE: ${{ inputs.version_code || (github.ref == 'refs/heads/integration/scroll-modular-next' && 25 || 17) }}
         run: |
           umask 077
           export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
@@ -282,9 +282,15 @@ jobs:
           test "$VERSION_CODE" -ge 2
           printf '%s' "$SCROLL_KEYSTORE" | base64 --decode > "$SCROLL_KEYSTORE_PATH"
           unset SCROLL_KEYSTORE
-          scripts/build-scroll.sh "${VERSION_NAME}-a" "$((VERSION_CODE - 1))" "$RUNNER_TEMP/scroll-a"
+          if [[ "$GITHUB_REF" == refs/heads/integration/scroll-modular-next ]]; then
+            git worktree add --detach "$RUNNER_TEMP/scroll-base" 9ecb05832231ad2cac60c365a7d4ab234e441247
+            (cd "$RUNNER_TEMP/scroll-base" && scripts/build-scroll.sh 0.1.22 24 "$RUNNER_TEMP/scroll-a")
+            echo "SCROLL_PROBE_A=$RUNNER_TEMP/scroll-a/scroll-0.1.22-x86_64.apk" >> "$GITHUB_ENV"
+          else
+            scripts/build-scroll.sh "${VERSION_NAME}-a" "$((VERSION_CODE - 1))" "$RUNNER_TEMP/scroll-a"
+            echo "SCROLL_PROBE_A=$RUNNER_TEMP/scroll-a/scroll-${VERSION_NAME}-a-x86_64.apk" >> "$GITHUB_ENV"
+          fi
           scripts/build-scroll.sh "$VERSION_NAME" "$VERSION_CODE" "$RUNNER_TEMP/scroll-b"
-          echo "SCROLL_PROBE_A=$RUNNER_TEMP/scroll-a/scroll-${VERSION_NAME}-a-x86_64.apk" >> "$GITHUB_ENV"
           echo "SCROLL_PROBE_B=$RUNNER_TEMP/scroll-b/scroll-${VERSION_NAME}-x86_64.apk" >> "$GITHUB_ENV"
       - if: inputs.publish_run == ''
         uses: actions/upload-artifact@v4
@@ -348,7 +354,7 @@ jobs:
           bash -n linux/schoolboy/schoolboy linux/schoolboy/install.sh
       - name: Package the Xubuntu kit
         env:
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref == 'refs/heads/integration/scroll-modular-next' && '0.1.23' || '0.1.15') }}
         run: |
           [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           stage="$RUNNER_TEMP/schoolboy-linux"
