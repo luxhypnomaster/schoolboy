@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:iroh_ssh_app/services/scroll_diag.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show kTouchSlop, kLongPressTimeout;
 import 'package:xterm/xterm.dart';
 
 const scrollGreen = Color(0xff39ff14);
@@ -58,77 +59,165 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   double? _initialDistance;
   double _initialFont = 13;
   double _wheelRemainder = 0;
+  bool _altHistoryRequested = false;
+  bool _pinching = false;
+  bool _panning = false;
+  bool _longPressed = false;
+  Offset? _touchOrigin;
+  Duration? _lastTouch;
+  Timer? _longPress;
+  int _gestureEpoch = 0;
 
   // Route application-owned scrolling to the terminal protocol, not the
   // local scrollback. Same policy as conduit_vt and andssh.
   bool get _applicationScroll => widget.onOlder == null && !selecting &&
-      _terminal.mouseMode.reportScroll;
+      _terminal.mouseMode.reportScroll &&
+      (_terminal.isUsingAltBuffer || !_scroll.hasClients ||
+          !_scroll.position.hasContentDimensions ||
+          _scroll.position.extentAfter < 2);
 
-  void _scrollGesture(DragUpdateDetails details) {
-    if (!_applicationScroll) {
-      if (widget.onAlternateHistory != null && !selecting &&
-          _terminal.isUsingAltBuffer && details.delta.dy > 0) {
-        widget.onAlternateHistory!.call();
-        return;
-      }
-      _scrollBy(-details.delta.dy);
-      return;
-    }
-    final render = _view.currentState?.renderTerminal;
-    if (render == null || render.lineHeight <= 0) return;
-    final cell = render.getCellOffset(render.globalToLocal(details.globalPosition));
-    final position = CellOffset(cell.x.clamp(0, _terminal.viewWidth - 1),
-        (cell.y - _terminal.buffer.scrollBack).clamp(0, _terminal.viewHeight - 1));
-    _wheelRemainder += details.delta.dy;
-    while (_wheelRemainder.abs() >= render.lineHeight) {
-      final up = _wheelRemainder > 0;
-      _wheelRemainder += up ? -render.lineHeight : render.lineHeight;
+  // The pinned xterm reporter increments the legacy row twice. Keep the
+  // correction confined to this overlay's wheel, not the SSH/input core.
+  void _reportWheel(bool up, CellOffset position) {
+    final mode = _terminal.mouseReportMode;
+    if (mode == MouseReportMode.normal || mode == MouseReportMode.utf) {
+      final limit = mode == MouseReportMode.normal ? 223 : 2015;
+      final x = position.x + 1;
+      final y = position.y + 1;
+      _terminal.onOutput?.call(String.fromCharCodes([
+        27, 91, 77, up ? 96 : 97,
+        x > limit ? 0 : 32 + x,
+        y > limit ? 0 : 32 + y,
+      ]));
+    } else {
       _terminal.mouseInput(
         up ? TerminalMouseButton.wheelUp : TerminalMouseButton.wheelDown,
         TerminalMouseButtonState.down,
         position,
       );
     }
+    ScrollDiag.event('SCROLL_WHEEL_X', position.x);
+    ScrollDiag.event('SCROLL_WHEEL_Y', position.y);
+    ScrollDiag.event('SCROLL_WHEEL_DIRECTION', up ? 1 : -1);
   }
 
+  void _scrollGesture(Offset delta, Offset globalPosition) {
+    if (!_applicationScroll) {
+      _wheelRemainder = 0;
+      if (_terminal.isUsingAltBuffer && widget.onOlder == null && !selecting) {
+        if (delta.dy > 0 && !_altHistoryRequested &&
+            widget.onAlternateHistory != null) {
+          _altHistoryRequested = true;
+          ScrollDiag.event('SCROLL_ALT_HISTORY_REQUEST');
+          widget.onAlternateHistory!.call();
+        }
+        return;
+      }
+      _scrollBy(-delta.dy);
+      return;
+    }
+    final render = _view.currentState?.renderTerminal;
+    if (render == null || !render.attached || !render.hasSize ||
+        render.lineHeight <= 0 ||
+        _terminal.viewWidth <= 0 || _terminal.viewHeight <= 0) return;
+    final cell = render.getCellOffset(render.globalToLocal(globalPosition));
+    final row = cell.y - _terminal.buffer.scrollBack;
+    // Scrollback cells aren't addresses in the remote application's screen.
+    if (row < 0 || row >= _terminal.viewHeight) return;
+    final position = CellOffset(cell.x.clamp(0, _terminal.viewWidth - 1), row);
+    _wheelRemainder += delta.dy;
+    while (_wheelRemainder.abs() >= render.lineHeight) {
+      final up = _wheelRemainder > 0;
+      _wheelRemainder += up ? -render.lineHeight : render.lineHeight;
+      _reportWheel(up, position);
+    }
+  }
+
+  // A single pointer owner for drag, long press and pinch. In particular,
+  // losing a Flutter pan gesture must never end an active physical pinch.
   void _down(PointerDownEvent event) {
-    if (_fingers.containsKey(event.pointer)) _resetTouches();
+    final last = _lastTouch;
+    if (_fingers.containsKey(event.pointer) || _fingers.length >= 2 ||
+        (last != null && event.timeStamp - last > const Duration(seconds: 2))) {
+      _resetTouches();
+    }
+    _lastTouch = event.timeStamp;
     _fingers[event.pointer] = event.position;
-    if (_fingers.length == 2 && widget.onZoom != null) {
+    if (_fingers.length == 1) {
+      _touchOrigin = event.position;
+      _altHistoryRequested = false;
+      _longPressed = false;
+      _panning = false;
+      final epoch = ++_gestureEpoch;
+      _longPress = Timer(kLongPressTimeout, () {
+        if (!mounted || epoch != _gestureEpoch || _fingers.length != 1 ||
+            _panning || _pinching) return;
+        _longPressed = true;
+        _mark(LongPressStartDetails(globalPosition: event.position));
+      });
+    } else if (_fingers.length == 2) {
+      _longPress?.cancel();
+      _stopDrag();
+      _pinching = true;
       final fingers = _fingers.values.toList();
       _initialDistance = (fingers[0] - fingers[1]).distance;
       _initialFont = widget.fontSize;
-      _stopDrag();
     }
   }
 
   void _move(PointerMoveEvent event) {
     if (!_fingers.containsKey(event.pointer)) return;
+    _lastTouch = event.timeStamp;
     _fingers[event.pointer] = event.position;
-    final original = _initialDistance;
-    if (original == null || original < 1 || _fingers.length != 2) return;
-    final fingers = _fingers.values.toList();
-    widget.onZoom?.call(
-      (_initialFont * (fingers[0] - fingers[1]).distance / original)
-          .clamp(8, 28)
-          .toDouble(),
-    );
-  }
-
-  void _up(PointerEvent event) {
-    _fingers.remove(event.pointer);
-    if (_initialDistance != null && _fingers.length < 2) {
-      _initialDistance = null;
-      widget.onZoomEnd?.call();
+    if (_pinching) {
+      final original = _initialDistance;
+      if (original == null || original < 1 || _fingers.length != 2) return;
+      final fingers = _fingers.values.toList();
+      widget.onZoom?.call(
+        (_initialFont * (fingers[0] - fingers[1]).distance / original)
+            .clamp(8, 28).toDouble(),
+      );
+      return;
+    }
+    if (_longPressed) return;
+    final origin = _touchOrigin;
+    if (origin == null) return;
+    if (!_panning) {
+      if ((event.position - origin).distance < kTouchSlop) return;
+      _longPress?.cancel();
+      _panning = true;
+      _panStart(DragStartDetails(globalPosition: origin));
+    }
+    if (_dragStart == null) {
+      _scrollGesture(event.delta, event.position);
+    } else {
+      _dragPosition = event.position;
+      _moveMarker();
     }
   }
 
-  void _resetTouches() {
-    final zooming = _initialDistance != null;
+  void _up(PointerEvent event) {
+    if (!_fingers.containsKey(event.pointer)) return;
+    // End the entire pinch on the first release/cancel. A remaining or lost
+    // pointer cannot become a phantom second finger in the next gesture.
+    _resetTouches();
+  }
+
+  void _resetTouches({bool notifyZoom = true}) {
+    final zooming = _pinching;
+    _gestureEpoch++;
+    _longPress?.cancel();
+    _longPress = null;
     _fingers.clear();
     _initialDistance = null;
+    _pinching = false;
+    _panning = false;
+    _longPressed = false;
+    _touchOrigin = null;
+    _lastTouch = null;
+    _altHistoryRequested = false;
     _stopDrag();
-    if (zooming) widget.onZoomEnd?.call();
+    if (zooming && notifyZoom) widget.onZoomEnd?.call();
   }
 
   Terminal get _terminal => widget.terminal;
@@ -137,6 +226,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   @override
   void initState() {
     super.initState();
+    _follow = widget.onOlder == null;
     _terminal.addListener(_scheduleRefresh);
     _scroll.addListener(_repaintMarkers);
   }
@@ -147,12 +237,21 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     if (oldWidget.terminal == _terminal) return;
     oldWidget.terminal.removeListener(_scheduleRefresh);
     _terminal.addListener(_scheduleRefresh);
+    final wasPinching = _pinching;
+    _resetTouches(notifyZoom: false);
+    if (wasPinching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_pinching) widget.onZoomEnd?.call();
+      });
+    }
+    _follow = widget.onOlder == null;
     _scheduleRefresh();
   }
 
   @override
   void dispose() {
     _terminal.removeListener(_scheduleRefresh);
+    _longPress?.cancel();
     _autoScroll?.cancel();
     _start?.dispose();
     _end?.dispose();
@@ -209,12 +308,18 @@ class ScrollTerminalState extends State<ScrollTerminal> {
 
   /// The gesture opening a snapshot must actually move into older output.
   void enterHistory() {
-    toLive();
+    _follow = false;
     if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
     final position = _scroll.position;
-    _follow = false;
     _scroll.jumpTo((position.maxScrollExtent - position.viewportDimension * .5)
         .clamp(position.minScrollExtent, position.maxScrollExtent));
+  }
+
+  void toHistoryEnd() {
+    _follow = false;
+    if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    }
   }
 
   void toStart() {
@@ -231,13 +336,14 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   }
 
   void _scrollBy(double delta) {
-    if (!_scroll.hasClients) return;
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
     final position = _scroll.position;
     final next = (position.pixels + delta).clamp(
       position.minScrollExtent, position.maxScrollExtent,
     );
-    _follow = (position.maxScrollExtent - next).abs() < 2;
+    _follow = widget.onOlder == null && (position.maxScrollExtent - next).abs() < 2;
     _scroll.jumpTo(next);
+    ScrollDiag.event('SCROLL_OFFSET_PX', next.round());
     if (delta < 0 && next <= position.minScrollExtent && !selecting) {
       _follow = false;
       widget.onOlder?.call();
@@ -367,8 +473,11 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     ScrollDiag.event('SCROLL_ALT_BUFFER', _terminal.isUsingAltBuffer ? 1 : 0);
     ScrollDiag.event('SCROLL_MOUSE_REPORT', _terminal.mouseMode.reportScroll ? 1 : 0);
     ScrollDiag.event('SCROLL_POINTERS', _fingers.length);
+    ScrollDiag.event('SCROLL_MOUSE_MODE', _terminal.mouseReportMode.index);
+    ScrollDiag.event('SCROLL_PINCH', _pinching ? 1 : 0);
     if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
       ScrollDiag.event('SCROLL_MAX_EXTENT', _scroll.position.maxScrollExtent.round());
+      ScrollDiag.event('SCROLL_OFFSET_PX', _scroll.position.pixels.round());
     }
     if (!_valid()) return;
     final render = _view.currentState?.renderTerminal;
@@ -446,24 +555,8 @@ class ScrollTerminalState extends State<ScrollTerminal> {
       onPointerMove: _move,
       onPointerUp: _up,
       onPointerCancel: _up,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onLongPressStart: (details) {
-          if (_initialDistance == null) _mark(details);
-        },
-        onPanStart: _panStart,
-        onPanUpdate: (details) {
-          if (_initialDistance != null) return;
-          if (_dragStart == null) {
-            _scrollGesture(details);
-          } else {
-            _dragPosition = details.globalPosition;
-            _moveMarker();
-          }
-        },
-        onPanEnd: (_) => _resetTouches(),
-        onPanCancel: _resetTouches,
-        child: ClipRect(
+      behavior: HitTestBehavior.opaque,
+      child: ClipRect(
           child: CustomPaint(
             foregroundPainter: _MarkerPainter(
               _repaint,
@@ -489,7 +582,6 @@ class ScrollTerminalState extends State<ScrollTerminal> {
             ),
           ),
         ),
-      ),
     );
   }
 }

@@ -51,6 +51,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   bool _historyAtStart = false;
   bool _sendingDraft = false;
   bool _readingHistory = false;
+  int _historyEpoch = 0;
   bool _zooming = false;
   final _draft = TextEditingController();
   ScrollPreferences? _preferences;
@@ -822,8 +823,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       }
       _retries = 0;
     }
+    _historyEpoch++;
     setState(() {
       _session = session;
+      _readingHistory = false;
       _history = null;
       _ready = false;
       _connecting = true;
@@ -1510,19 +1513,27 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     ),
   );
 
+  bool get _hasTmuxHistory {
+    final target = _session?.displayName;
+    final profile = _session?.pendingProfile ??
+        (_profile?.target == target ? _profile : null);
+    return (profile != null ? profile.tmuxSession ?? '' : _prefs.tmux).trim().isNotEmpty;
+  }
+
   Future<void> _openHistory() async {
-    if (_readingHistory || !_ready) return;
+    if (_readingHistory || !_ready || _history != null || !_hasTmuxHistory) return;
     final tab = _terminalTab.currentState;
     if (tab == null) return;
+    final epoch = ++_historyEpoch;
     setState(() => _readingHistory = true);
     try {
       // Do not race a watchdog capture on the same SSH channel.
       for (var i = 0; tab.historyBusy && i < 80; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
-        if (!mounted || tab != _terminalTab.currentState) return;
+        if (!mounted || epoch != _historyEpoch || tab != _terminalTab.currentState) return;
       }
       final text = await tab.captureHistory(start: -2000);
-      if (!mounted || _terminalTab.currentState != tab) return;
+      if (!mounted || epoch != _historyEpoch || _terminalTab.currentState != tab) return;
       ScrollDiag.event('SCROLL_HISTORY_LINES', historyLineCount(text));
       if (text.isEmpty) throw StateError('Empty history snapshot');
       final history = _snapshot(text);
@@ -1541,11 +1552,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         },
       );
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || epoch != _historyEpoch) return;
       setState(() => _readingHistory = false);
       _notice('Не удалось получить историю tmux. Текущий вывод сохранён.');
     } finally {
-      if (mounted && _readingHistory) setState(() => _readingHistory = false);
+      if (mounted && epoch == _historyEpoch && _readingHistory) setState(() => _readingHistory = false);
     }
   }
 
@@ -1558,21 +1569,24 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (tab == null || previous == null || _readingHistory || tab.historyBusy || _selecting) return;
     if (older && _historyAtStart) return;
     if (!older && _historyStart == -2000) return;
+    final epoch = ++_historyEpoch;
     setState(() => _readingHistory = true);
     try {
       final start = _historyStart + (older ? -2000 : 2000);
       final page = await tab.captureHistory(start: start, end: start + 1999);
-      if (!mounted || _history != previous || tab != _terminalTab.currentState) return;
+      if (!mounted || epoch != _historyEpoch || _history != previous || tab != _terminalTab.currentState) return;
+      ScrollDiag.event('SCROLL_HISTORY_LINES', historyLineCount(page));
       if (page.isEmpty) { setState(() => _historyAtStart = true); return; }
       final snapshot = _snapshot(page);
       setState(() { _historyStart = start; _historyAtStart = historyLineCount(page) < historyPageSize; _history = snapshot; });
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (older) { _viewport.currentState?.toLive(); } else { _viewport.currentState?.toStart(); }
+        if (!mounted || epoch != _historyEpoch || !identical(_history, snapshot)) return;
+        if (older) { _viewport.currentState?.toHistoryEnd(); } else { _viewport.currentState?.toStart(); }
       });
     } catch (_) {
-      if (mounted) _notice('Не удалось загрузить страницу истории.');
+      if (mounted && epoch == _historyEpoch) _notice('Не удалось загрузить страницу истории.');
     } finally {
-      if (mounted) setState(() => _readingHistory = false);
+      if (mounted && epoch == _historyEpoch) setState(() => _readingHistory = false);
     }
   }
 
@@ -1586,9 +1600,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   void _live() {
     _viewport.currentState?.clearSelection();
-    setState(() { _history = null; });
+    final epoch = ++_historyEpoch;
+    setState(() { _history = null; _readingHistory = false; });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || epoch != _historyEpoch || _history != null) return;
       _viewport.currentState?.toLive();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -1706,7 +1721,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                     resize:
                                         _history == null && !hidePanel && _menuDepth == 0 && !_gesturing && !_zooming,
                                     fontSize: _prefs.fontSize,
-                                    onAlternateHistory: _history == null ? _openHistory : null,
+                                    onAlternateHistory: _history == null && _hasTmuxHistory ? _openHistory : null,
                                     onOlder: _history != null ? _olderHistory : null,
                                     onNewer: _history != null ? _newerHistory : null,
                                     onZoom: (size) => setState(() {
@@ -1775,7 +1790,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                       ),
                     ),
                     if (terminal != null) SizedBox(height: 20, child: Row(children: [
-                      if (_ready && _history == null) _icon(_readingHistory ? Icons.hourglass_empty : Icons.history, 'История tmux', _openHistory),
+                      if (_ready && _history == null && _hasTmuxHistory) _icon(_readingHistory ? Icons.hourglass_empty : Icons.history, 'История tmux', _openHistory),
                       const Spacer(),
                       _icon(Icons.vertical_align_bottom, 'Вернуться к текущему выводу', _live),
                     ])),
