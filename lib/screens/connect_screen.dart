@@ -321,6 +321,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _error = null;
     });
     try {
+      ScrollDiag.event(qr.username == 'student' ? 'PAIR_AGENT_STUDENT' : qr.username == 'schoolboy' ? 'PAIR_AGENT_SCHOOLBOY' : 'PAIR_AGENT_OTHER');
       final profiles = await ConnectionStorage.instance.list();
       if (profiles.any((profile) =>
           profile.connectionType == ConnectionType.iroh &&
@@ -333,7 +334,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
       final name = '${qr.username}-${qr.endpoint}';
       final existing = (await keys.listKeys()).where((key) => key.name == name).firstOrNull;
       final key = existing ?? await keys.generateKey(name);
+      ScrollDiag.event(existing == null ? 'PAIR_KEY_CREATED' : 'PAIR_KEY_REUSED');
       final registered = await registerSchoolboyKey(qr, key);
+      if (!registered) {
+        ScrollDiag.event('PAIR_ABORT_UNCONFIRMED');
+        if (mounted) setState(() => _error = 'Регистрация ключа не подтверждена. Откройте свежий QR и повторите сопряжение.');
+        return;
+      }
       final profile = SavedConnection(
         target: qr.target,
         name: qr.name,
@@ -342,8 +349,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
         tmuxSession: qr.tmux,
         irohPort: qr.port,
       );
-      if (registered) await ConnectionStorage.instance.save(profile);
-      if (mounted) await _connectTo(qr.target, pairedProfile: profile);
+      await ConnectionStorage.instance.save(profile);
+      ScrollDiag.event('PAIR_PROFILE_SAVED');
+      if (mounted) {
+        ScrollDiag.event('PAIR_SSH_BEGIN');
+        await _connectTo(qr.target, pairedProfile: profile);
+      }
     } on PairingRejected {
       if (mounted) setState(() => _error = 'Сопряжение отклонено. Откройте свежий QR на ноутбуке.');
     } on FormatException catch (error) {

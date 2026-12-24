@@ -103,6 +103,16 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   int _fragment = -1;
 
   ScrollPreferences get _prefs => _preferences!;
+  String get _agentName {
+    final target = _session?.displayName ?? _preferences?.target;
+    final profile = _session?.pendingProfile ?? (_profile?.target == target ? _profile : null);
+    final name = profile?.name;
+    if (name != null && name.trim().isNotEmpty) return name;
+    final user = _session?.username ?? profile?.username ?? target?.split('@').first;
+    if (user == 'schoolboy') return 'Школьник';
+    if (user == 'student') return 'Студент';
+    return user == null || user.isEmpty ? 'Свиток' : user;
+  }
   String get _status => _ready
       ? 'Подключён'
       : _connecting || _retry != null
@@ -1237,7 +1247,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               final target = terminal ?? _liveTerminal;
               if (_draft.text.isEmpty) { Navigator.pop(context, true); return; }
               if (target == null || !_ready) {
-                update(() => sendError = 'Школьник не подключён.');
+                update(() => sendError = 'Агент не подключён.');
                 return;
               }
               sendError = null;
@@ -1701,8 +1711,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                           Expanded(
                             child: Text(
                               _history == null
-                                  ? (_liveMirror != null ? 'Школьник · $_status · tmux' : 'Школьник · $_status')
-                                  : 'Школьник · История tmux',
+                                  ? (_liveMirror != null ? '$_agentName · $_status · tmux' : '$_agentName · $_status')
+                                  : '$_agentName · История tmux',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

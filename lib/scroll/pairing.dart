@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../services/key_storage.dart';
 import '../src/rust/api/simple.dart';
+import '../services/scroll_diag.dart';
 
 class SchoolboyQr {
   const SchoolboyQr._(
@@ -118,25 +119,31 @@ class PairingRejected implements Exception {
 /// An unconfirmed write can be resolved by attempting SSH with the same key.
 Future<bool> registerSchoolboyKey(SchoolboyQr qr, StoredKey key) async {
   if (qr.sample) throw const PairingRejected();
+  ScrollDiag.event('PAIR_BEGIN');
   var port = 0;
   Socket? socket;
   var sent = false;
   try {
+    ScrollDiag.event('PAIR_BRIDGE_BEGIN');
     port = await connectIroh(
       endpointId: qr.pairEndpoint,
       relayUrls: [],
       extraRelayUrls: [],
     );
+    ScrollDiag.event('PAIR_BRIDGE_READY');
     final connection = await Socket.connect(
       '127.0.0.1',
       port,
       timeout: const Duration(seconds: 10),
     );
     socket = connection;
+    ScrollDiag.event('PAIR_SOCKET_READY');
     final public = key.publicKeyString.split(' ').take(2).join(' ');
     connection.write('${qr.token}\n$public\n');
     sent = true;
+    ScrollDiag.event('PAIR_KEY_QUEUED');
     await connection.flush().timeout(const Duration(seconds: 12));
+    ScrollDiag.event('PAIR_KEY_FLUSHED');
     final chunks = <int>[];
     final result = await connection
         .map((bytes) {
@@ -148,15 +155,19 @@ Future<bool> registerSchoolboyKey(SchoolboyQr qr, StoredKey key) async {
         .timeout(const Duration(seconds: 22));
     switch (utf8.decode(result)) {
       case 'OK\n':
+        ScrollDiag.event('PAIR_ACK_OK');
         return true;
       case 'NO\n':
+        ScrollDiag.event('PAIR_ACK_NO');
         throw const PairingRejected();
       default:
+        ScrollDiag.event('PAIR_ACK_INVALID');
         return false;
     }
   } on PairingRejected {
     rethrow;
   } catch (_) {
+    ScrollDiag.event(sent ? 'PAIR_ACK_UNCONFIRMED' : 'PAIR_TRANSPORT_FAILED');
     if (sent) return false;
     throw const FormatException(
       'Канал сопряжения недоступен. Проверьте свежий QR.',

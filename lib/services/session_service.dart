@@ -456,7 +456,7 @@ class SshSessionService extends TaskHandler {
     } else if (_sessions.isEmpty) {
       FlutterForegroundTask.updateService(
         notificationTitle: 'Свиток',
-        notificationText: 'Школьник · Отключён',
+        notificationText: 'Нет активных подключений',
       );
     }
   }

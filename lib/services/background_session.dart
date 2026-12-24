@@ -285,7 +285,7 @@ class BackgroundSession {
   Future<bool> verifyHostKey(String type, List<int> fingerprint) async {
     final pin = hostKey;
     if (pin != null && (type != 'ssh-ed25519' || utf8.decode(fingerprint) != pin)) {
-      _sendError('Ключ SSH-хоста не совпадает с QR Школьника.');
+      _sendError('Ключ SSH-хоста не совпадает с QR агента.');
       return false;
     }
     final generation = _connectionGeneration;
