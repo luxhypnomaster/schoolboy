@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:iroh_ssh_app/services/scroll_diag.dart';
 
 import 'package:flutter/material.dart';
 import 'package:xterm/xterm.dart';
@@ -91,7 +92,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   }
 
   void _down(PointerDownEvent event) {
-    if (event.down && _fingers.containsKey(event.pointer)) _resetTouches();
+    if (_fingers.containsKey(event.pointer)) _resetTouches();
     _fingers[event.pointer] = event.position;
     if (_fingers.length == 2 && widget.onZoom != null) {
       final fingers = _fingers.values.toList();
@@ -363,6 +364,12 @@ class ScrollTerminalState extends State<ScrollTerminal> {
 
   void _panStart(DragStartDetails details) {
     _wheelRemainder = 0;
+    ScrollDiag.event('SCROLL_ALT_BUFFER', _terminal.isUsingAltBuffer ? 1 : 0);
+    ScrollDiag.event('SCROLL_MOUSE_REPORT', _terminal.mouseMode.reportScroll ? 1 : 0);
+    ScrollDiag.event('SCROLL_POINTERS', _fingers.length);
+    if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
+      ScrollDiag.event('SCROLL_MAX_EXTENT', _scroll.position.maxScrollExtent.round());
+    }
     if (!_valid()) return;
     final render = _view.currentState?.renderTerminal;
     if (render == null) return;
