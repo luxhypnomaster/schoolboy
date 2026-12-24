@@ -1532,6 +1532,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       }
       final text = await tab.captureHistory(start: -2000);
       if (!mounted || _terminalTab.currentState != tab) return;
+      if (text.isEmpty) throw StateError('Empty history snapshot');
       final history = _snapshot(text);
       _viewport.currentState?.clearSelection();
       setState(() {
@@ -1542,7 +1543,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         _readingHistory = false;
       });
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _viewport.currentState?.toLive(),
+        (_) {
+          if (mounted && identical(_history, history)) {
+            _viewport.currentState?.enterHistory();
+          }
+        },
       );
     } catch (_) {
       if (!mounted) return;

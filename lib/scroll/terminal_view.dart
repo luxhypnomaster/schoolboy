@@ -162,6 +162,16 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     }
   }
 
+  /// The gesture opening a snapshot must actually move into older output.
+  void enterHistory() {
+    toLive();
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    final position = _scroll.position;
+    _follow = false;
+    _scroll.jumpTo((position.maxScrollExtent - position.viewportDimension * .5)
+        .clamp(position.minScrollExtent, position.maxScrollExtent));
+  }
+
   void toStart() {
     _follow = false;
     if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.minScrollExtent);
