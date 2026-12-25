@@ -43,6 +43,7 @@ class ScrollHome extends StatefulWidget {
 
 class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   final _headerKey = GlobalKey();
+  final _connectionsControlKey = GlobalKey();
   String? _lastHeaderGeometry;
   final _viewport = GlobalKey<ScrollTerminalState>();
   var _terminalTab = GlobalKey<TerminalTabState>();
@@ -664,6 +665,61 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _gesturing = false;
     });
     await _resize();
+    if (expanded && widget.overlay && ScrollDiag.enabled && Platform.isAndroid) {
+      unawaited(_recordConnectionsControl());
+    }
+  }
+
+  /// Sample the real button after Android and Flutter agree on the expanded
+  /// window size. A first post-frame sample may still see the narrow edge tab.
+  Future<void> _recordConnectionsControl() async {
+    for (var attempt = 0; attempt < 20; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (!mounted || !_floating || !_expanded || _menuDepth != 0 ||
+          _session != null) {
+        return;
+      }
+      final buttonContext = _connectionsControlKey.currentContext;
+      final render = buttonContext?.findRenderObject();
+      if (buttonContext == null || render is! RenderBox ||
+          !render.attached || !render.hasSize) {
+        continue;
+      }
+      final view = View.of(buttonContext);
+      final size = view.physicalSize;
+      final display = view.display.size;
+      if (size.width < display.width * .9) continue;
+      try {
+        final geometry = await ScrollClipboard.channel.invokeListMethod<int>(
+          'overlayGeometry',
+        );
+        if (!mounted || !_expanded || _menuDepth != 0 ||
+            !buttonContext.mounted || !render.attached || !render.hasSize) {
+          return;
+        }
+        // Native view and current Flutter metrics must describe the same frame.
+        if (geometry == null || geometry.length != 3 ||
+            (geometry[1] - size.height).abs() > 2 ||
+            view.physicalSize != size || geometry[0] < 0 ||
+            geometry[0] + geometry[1] > display.height + 2) {
+          continue;
+        }
+        final center = render.localToGlobal(render.size.center(Offset.zero)) *
+            view.devicePixelRatio;
+        // The overlay is right-aligned and spans the display width.
+        final x = (display.width - size.width + center.dx).round();
+        final y = (geometry[0] + center.dy).round();
+        if (x < 0 || x >= display.width || y < 0 || y >= display.height) {
+          continue;
+        }
+        ScrollDiag.event('CONNECTIONS_CONTROL_X_PX', x);
+        ScrollDiag.event('CONNECTIONS_CONTROL_Y_PX', y);
+        return;
+      } on PlatformException {
+        // This is diagnostic only; retry if Android is still resizing.
+      }
+    }
+    ScrollDiag.event('CONNECTIONS_GEOMETRY_UNAVAILABLE');
   }
 
   Future<String?> _scanInActivity() => _activityOperation('scanQr');
@@ -729,9 +785,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _connections() async {
     if (_profileRoute || _backgroundProfile != null || !mounted) return;
     _profileRoute = true;
+    ScrollDiag.event('CONNECTIONS_OPEN_REQUEST');
     try {
       await _openMenuWindow();
       if (!mounted) return;
+      ScrollDiag.event('CONNECTIONS_ROUTE_PUSH');
       final result = await Navigator.of(context).push<SshSessionInfo>(
         MaterialPageRoute(
           builder: (_) => ConnectScreen(
@@ -1745,6 +1803,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                 else
                                   Center(
                                     child: TextButton(
+                                      key: _connectionsControlKey,
                                       onPressed: _connections,
                                       child: const Text('Подключения'),
                                     ),

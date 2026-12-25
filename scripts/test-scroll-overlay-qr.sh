@@ -21,7 +21,9 @@ wait_event() {
     sleep 1
   done
   printf 'Missing Android event %s (%s)\n' "$event" "$count" >&2
-  journal | tail -60 >&2
+  journal | tail -100 >&2
+  adb shell dumpsys window windows | grep -A 30 -B 4 "$app" | tail -120 >&2 || true
+  adb shell dumpsys input | grep -A 10 -B 4 "$app" | tail -100 >&2 || true
   return 1
 }
 
@@ -54,23 +56,33 @@ adb shell wm dismiss-keyguard
 adb shell am start -W -n "$launcher"
 wait_event OVERLAY_ACTIVATED 1
 adb shell am start -W -n "$launcher"
-wait_event STATUS_BAR_BOTTOM_PX 1
+# Do not guess the button center from a requested height. The window can still
+# have its compact geometry while the Flutter layout already expanded.
+wait_event CONNECTIONS_CONTROL_X_PX 1
+wait_event CONNECTIONS_CONTROL_Y_PX 1
 read -r width height < <(adb shell wm size | tail -1 | awk -F ': ' '{print $NF}' | tr 'x\r' '  ')
-density=$(adb shell wm density | tail -1 | awk '{print $NF}' | tr -d '\r')
-overlay_height_dp=$(event_value WINDOW_HEIGHT)
-status_bar_px=$(event_value STATUS_BAR_BOTTOM_PX)
-# The geometry sampled from the first Flutter frame can still be that of
-# the old side tab. Use the committed expanded size and Android density.
-test "$overlay_height_dp" -gt 72
-connections_y=$((status_bar_px + (overlay_height_dp / 2 - 9) * density / 160))
+connections_x=$(event_value CONNECTIONS_CONTROL_X_PX)
+connections_y=$(event_value CONNECTIONS_CONTROL_Y_PX)
+test "$connections_x" -ge 0
+test "$connections_x" -lt "$width"
+test "$connections_y" -ge 0
 test "$connections_y" -lt "$height"
-sleep 1
-adb shell input tap "$((width / 2))" "$connections_y"
+printf 'Tap connections at measured screen coordinates (%s, %s)\n' "$connections_x" "$connections_y"
+adb shell input tap "$connections_x" "$connections_y"
+wait_event CONNECTIONS_OPEN_REQUEST 1
+wait_event CONNECTIONS_ROUTE_PUSH 1
 wait_event QR_CONTROL_X_PX 1
 wait_event QR_CONTROL_Y_PX 1
 
 for scan in 1 2; do
-  adb shell input tap "$(event_value QR_CONTROL_X_PX)" "$(event_value QR_CONTROL_Y_PX)"
+  qr_x=$(event_value QR_CONTROL_X_PX)
+  qr_y=$(event_value QR_CONTROL_Y_PX)
+  test "$qr_x" -ge 0
+  test "$qr_x" -lt "$width"
+  test "$qr_y" -ge 0
+  test "$qr_y" -lt "$height"
+  printf 'Tap QR (%s, %s), scan %s\n' "$qr_x" "$qr_y" "$scan"
+  adb shell input tap "$qr_x" "$qr_y"
   wait_event QR_ROUTE_PUSH "$scan"
   wait_camera "$scan"
   adb shell input keyevent KEYCODE_BACK
