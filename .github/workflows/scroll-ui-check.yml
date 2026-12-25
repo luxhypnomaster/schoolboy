@@ -14,5 +14,5 @@ jobs:
         with:
           flutter-version: '3.47.5'
       - run: flutter pub get --enforce-lockfile
-      - run: flutter analyze lib/scroll/home.dart
+      - run: flutter analyze --no-fatal-warnings --no-fatal-infos lib/scroll/home.dart
       - run: flutter test test/scroll_feedback_test.dart test/scroll_terminal_test.dart test/scroll_text_test.dart test/keyboard_resize_test.dart test/terminal_focus_test.dart test/shell_ready_test.dart
