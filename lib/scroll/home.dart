@@ -680,8 +680,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         return;
       }
       final buttonContext = _connectionsControlKey.currentContext;
-      final render = buttonContext?.findRenderObject();
-      if (buttonContext == null || render is! RenderBox ||
+      if (buttonContext == null || !buttonContext.mounted) continue;
+      final render = buttonContext.findRenderObject();
+      if (render is! RenderBox ||
           !render.attached || !render.hasSize) {
         continue;
       }
