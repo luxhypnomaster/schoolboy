@@ -2,7 +2,7 @@ name: Build Scroll APK
 
 on:
   push:
-    branches: [prep/scroll-ui-feedback, main]
+    branches: [prep/scroll-ui-feedback, main, integration/scroll-next]
     paths:
       - '**'
   workflow_dispatch:
@@ -81,8 +81,8 @@ jobs:
         env:
           SCROLL_KEYSTORE: ${{ secrets.SCROLL_KEYSTORE }}
           SCROLL_KEYSTORE_PASSWORD: ${{ secrets.SCROLL_KEYSTORE_PASSWORD }}
-          VERSION_NAME: ${{ inputs.version_name || '0.1.15' }}
-          VERSION_CODE: ${{ inputs.version_code || 17 }}
+          VERSION_NAME: ${{ inputs.version_name || (github.ref == 'refs/heads/integration/scroll-next' && '0.1.24' || '0.1.15') }}
+          VERSION_CODE: ${{ inputs.version_code || (github.ref == 'refs/heads/integration/scroll-next' && 26 || 17) }}
         run: |
           umask 077
           export SCROLL_KEYSTORE_PATH="$RUNNER_TEMP/scroll.p12"
