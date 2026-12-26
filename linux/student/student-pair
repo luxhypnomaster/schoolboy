@@ -22,6 +22,7 @@ UID = os.geteuid()
 HEX_ID = re.compile(r"[0-9a-f]{64}")
 SSH_PREFIX = b"\0\0\0\x0bssh-ed25519\0\0\0\x20"
 TMUX = "student"
+PAIR_TIMEOUT = 900
 
 
 def command(args, seconds=8):
@@ -120,9 +121,26 @@ def contains_key(data, expected):
     return False
 
 
-def register_key(home, key):
-    public_blob(key)
-    expected = key.split()
+def fingerprint_of(key):
+    blob = public_blob(key)
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
+def managed_fingerprint(line):
+    try:
+        parts = line.decode("ascii").split()
+        if len(parts) == 3 and parts[2] == "student-scroll":
+            return fingerprint_of(" ".join(parts[:2]))
+    except (ValueError, UnicodeError):
+        pass
+    return None
+
+
+def register_key(home, key=None, *, list_keys=False, revoke=None):
+    if key is not None:
+        public_blob(key)
+    expected = key.split() if key else []
+
     directory = home / ".ssh"
     directory.mkdir(mode=0o700, exist_ok=True)
     flags = os.O_NOFOLLOW | os.O_CLOEXEC
@@ -152,17 +170,23 @@ def register_key(home, key):
                 data = stream.read(16 * 1024 * 1024 + 1)
                 if len(data) > 16 * 1024 * 1024:
                     raise RuntimeError("authorized_keys превышает безопасный размер.")
-                if contains_key(data, expected):
+                if key is not None and contains_key(data, expected):
                     os.fchmod(stream.fileno(), 0o600)
-                    return
+                    return False
+        if list_keys:
+            return sorted({pin for line in data.splitlines() if (pin := managed_fingerprint(line))})
+        if revoke is not None:
+            result = b"".join(line for line in data.splitlines(keepends=True)
+                              if managed_fingerprint(line) != revoke)
+            if result == data:
+                raise RuntimeError("Управляемый ключ не найден.")
+        else:
+            result = data + (b"\n" if data and not data.endswith(b"\n") else b"") + (key + " student-scroll\n").encode()
         pending = ".student-" + secrets.token_hex(12)
         try:
             fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags, 0o600, dir_fd=root)
             with os.fdopen(fd, "wb") as stream:
-                stream.write(data)
-                if data and not data.endswith(b"\n"):
-                    stream.write(b"\n")
-                stream.write((key + " student-scroll\n").encode())
+                stream.write(result)
                 stream.flush()
                 os.fsync(stream.fileno())
             try:
@@ -178,6 +202,7 @@ def register_key(home, key):
         finally:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(pending, dir_fd=root)
+    return True
 
 
 def line(process, limit):
@@ -192,19 +217,29 @@ def main():
     owner = pwd.getpwuid(UID)
     if owner.pw_name != "student":
         raise RuntimeError("Запускайте student-pair от пользователя student.")
+    if sys.argv[1:] == ["--list-keys"]:
+        for pin in register_key(Path(owner.pw_dir), list_keys=True):
+            print(pin)
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--revoke":
+        if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", sys.argv[2]):
+            raise ValueError("Некорректный отпечаток ключа.")
+        register_key(Path(owner.pw_dir), revoke=sys.argv[2])
+        print("Управляемый ключ отозван.")
+        return
     if sys.argv[1:] == ["--diagnose"]:
         endpoint, port = server_configuration()
         print(f"Iroh 0.2.12: {endpoint}; SSH порт: {port}; ключ хоста: {ssh_fingerprint(port)}")
         return
     if sys.argv[1:]:
-        raise RuntimeError("Использование: student-pair [--diagnose].")
+        raise RuntimeError("Использование: student-pair [--diagnose|--list-keys|--revoke SHA256:...].")
     # Pairing authorizes SSH independently of the agent lifecycle.
     endpoint, port = server_configuration()
     fingerprint = ssh_fingerprint(port)
     token = secrets.token_urlsafe(32)
-    wire = Path("/usr/local/libexec/schoolboy/schoolboy-pair-wire")
-    with subprocess.Popen([wire], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, bufsize=0) as process:
+    wire = Path("/usr/local/libexec/student/student-pair-wire")
+    with subprocess.Popen([wire, "--student"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=None, bufsize=0) as process:
         try:
             process.stdin.write((token + "\n").encode())
             reply = line(process, 30)
@@ -216,12 +251,20 @@ def main():
                 "endpoint": endpoint, "username": owner.pw_name, "port": port, "tmux": TMUX,
                 "host_key": fingerprint, "pair_endpoint": pair, "pair_token": token,
             }, ensure_ascii=False, separators=(",", ":"))
-            print("Отсканируйте QR в Свитке. Канал закроется через пять минут или после регистрации.", flush=True)
+            deadline = time.monotonic() + PAIR_TIMEOUT
             qr = subprocess.run(["qrencode", "-8", "-t", "ANSIUTF8", "-m", "4"],
-                                input=payload.encode("utf-8"), timeout=15)
+                                input=payload.encode("utf-8"), timeout=15, capture_output=True)
             if qr.returncode:
                 raise RuntimeError("qrencode не вывел QR.")
-            deadline = time.monotonic() + 300
+            if sys.stdout.isatty():
+                clean = re.sub(rb"\x1b\[[0-9;]*m", b"", qr.stdout).decode("utf-8")
+                cols, rows = os.get_terminal_size(sys.stdout.fileno())
+                if max(map(len, clean.splitlines())) > cols or len(clean.splitlines()) + 3 > rows:
+                    raise RuntimeError("QR не помещается: разверните окно или уменьшите шрифт только в этом окне.")
+                print("\033[2J\033[H", end="", flush=True)
+            print("QR для Свитка: 15 минут или до регистрации.", flush=True)
+            sys.stdout.buffer.write(qr.stdout)
+            sys.stdout.buffer.flush()
             last_error = "Канал закрыт: срок действия или лимит попыток исчерпан."
             while time.monotonic() < deadline:
                 reply = line(process, max(0, deadline - time.monotonic()))
@@ -229,19 +272,21 @@ def main():
                     raise RuntimeError(last_error)
                 key = reply.removeprefix("KEY ")
                 try:
-                    register_key(Path(owner.pw_dir), key)
-                except (OSError, ValueError, RuntimeError):
+                    added = register_key(Path(owner.pw_dir), key)
+                except (OSError, ValueError, RuntimeError) as error:
+                    print(f"Регистрация отклонена: {type(error).__name__}: {error}", file=sys.stderr)
                     process.stdin.write(b"NO\n")
                     last_error = "Не удалось безопасно сохранить authorized_keys."
                     continue
                 try:
                     process.stdin.write(b"OK\n")
-                    process.wait(timeout=5)
-                except (BrokenPipeError, subprocess.TimeoutExpired):
-                    pass
+                    if process.wait(timeout=5) != 0:
+                        raise RuntimeError("Ключ сохранён, подтверждение транспорта не получено; повторите QR без удаления ключей.")
+                except (BrokenPipeError, subprocess.TimeoutExpired) as error:
+                    raise RuntimeError("Ключ сохранён, подтверждение транспорта не получено; повторите QR.") from error
                 blob = public_blob(key)
                 pin = base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
-                print(f"Открытый ключ зарегистрирован, канал закрыт. SHA256:{pin}")
+                print(f"Ключ {'добавлен' if added else 'уже зарегистрирован'}, канал закрыт. SHA256:{pin}")
                 return
             raise RuntimeError(last_error)
         finally:

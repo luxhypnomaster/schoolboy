@@ -4,11 +4,12 @@ set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cp "$src"/{student,student-pair,student.desktop,student-iroh.service,install.sh,install-universal.sh} "$tmp/"
+cp "$src"/{student,student-pair,student.desktop,student-iroh.service,agent-terminal,install.sh,install-universal.sh} "$tmp/"
 cd "$tmp"
 # Test-only fixture, never distributed as the approved icon.
 printf 'test-only icon fixture' > student.png
-sha256sum student student-pair student.desktop student-iroh.service install.sh install-universal.sh student.png > SHA256SUMS
+printf '#!/bin/sh\nexit 0\n' > student-pair-wire
+sha256sum student student-pair student.desktop student-iroh.service install.sh install-universal.sh student.png agent-terminal student-pair-wire > SHA256SUMS
 install -d /usr/local/libexec/schoolboy
 printf '#!/bin/sh\nexit 0\n' > /usr/local/libexec/schoolboy/schoolboy-pair-wire
 chmod 755 /usr/local/libexec/schoolboy/schoolboy-pair-wire

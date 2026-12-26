@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  student|schoolboy) agent=$1 ;;
+  *) exit 2 ;;
+esac
+# Use a per-launch geometry; maximize when display dimensions are small or
+# unavailable. No terminal preference files are modified.
+size=$(xdpyinfo 2>/dev/null | awk '/dimensions:/{print $2; exit}' || true)
+args=(--geometry=120x60)
+if [[ ! $size =~ ^([0-9]+)x([0-9]+)$ ]] || (( BASH_REMATCH[1] < 1600 || BASH_REMATCH[2] < 1200 )); then
+  args+=(--maximize)
+fi
+exec xfce4-terminal "${args[@]}" --execute "/usr/local/bin/$agent"

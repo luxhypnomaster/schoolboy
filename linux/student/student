@@ -36,21 +36,96 @@ show_unit() {
   printf '%s — %s, автозапуск %s (%s).\n' "$label" "${state:-недоступно}" "${enabled:-неизвестно}" "$unit"
 }
 
+# Use the same default socket as remote SSH. Never inherit another agent's
+# tmux client/socket or the desktop user's environment.
+agent_env() {
+  export PATH="$HOME/.pi/agent/bin:$HOME/.local/bin:$HOME/bin:$PATH"
+  unset TMUX TMUX_PANE TMUX_TMPDIR
+  umask 077
+}
+has_session() { timeout 4s tmux has-session -t "=$session" 2>/dev/null; }
+agent_alive() {
+  local pane
+  pane=$(timeout 4s tmux list-panes -t "=$session:" -F '#{pane_dead} #{pane_pid}' 2>/dev/null) || return 1
+  python3 - "$HOME/.pi/agent/bin/pi" "$pane" <<'PYPROC'
+import os, sys
+from pathlib import Path
+target = os.fsencode(sys.argv[1])
+pending = [int(line.split()[1]) for line in sys.argv[2].splitlines()
+           if len(line.split()) == 2 and line.split()[0] == "0"]
+seen = set()
+while pending:
+    pid = pending.pop()
+    if pid in seen:
+        continue
+    seen.add(pid)
+    try:
+        proc = Path("/proc") / str(pid)
+        if proc.stat().st_uid != os.getuid():
+            continue
+        args = (proc / "cmdline").read_bytes().split(b"\0")
+        # Node may set the process title to pi; executable scripts include
+        # their absolute path in argv. Do not equate any live shell with Pi.
+        if target in args or (args and args[0] == b"pi"):
+            sys.exit(0)
+        pending.extend(map(int, (proc / "task" / str(pid) / "children").read_text().split()))
+    except (OSError, ValueError):
+        continue
+sys.exit(1)
+PYPROC
+}
+diag() {
+  local config="$HOME/.cache/student"
+  mkdir -p -m 700 "$config"
+  printf '%s %s\n' "$(date -Is)" "$*" >> "$config/STUDENT-DIAG.txt"
+  printf '%s\n' "$*" >&2
+}
 agent_status() {
-  if timeout 4s tmux has-session -t "=$session" 2>/dev/null; then
-    tmux list-panes -t "=$session:" -F 'Pi/tmux — сессия #{session_name}, активный процесс #{pane_current_command}' \
-      -f '#{pane_active}' 2>/dev/null || printf 'tmux — сессия %s существует.\n' "$session"
+  if agent_alive; then
+    printf 'PI — процесс активен; tmux %s доступен. Интерактивный ответ проверяется клиентом.\n' "$session"
+  elif has_session; then
+    printf 'tmux существует, PI не подтверждён; требуется восстановление.\n'
+  elif [[ -f "$HOME/.cache/student/desired-running" ]]; then
+    printf 'PI отсутствует после команды запуска; требуется восстановление.\n'
   else
-    printf 'Pi/tmux — сессия %s не найдена.\n' "$session"
+    printf 'PI остановлен; tmux отсутствует.\n'
   fi
 }
+wait_agent() {
+  local end=$((SECONDS+12)) previous=0
+  until (( SECONDS >= end )); do
+    if agent_alive; then
+      if ((previous)); then return 0; fi
+      previous=1
+    else
+      previous=0
+    fi
+    sleep 0.5
+  done
+  return 1
+}
+model_ready() {
+  local model=$1
+  timeout 12s ollama show "$model" >/dev/null || {
+    diag "Ollama/model $model unavailable (code $?)"; return 1;
+  }
+}
 
-agent_lifecycle() {
-  local action=$1 config="$HOME/.cache/student" start pi
+agent_lifecycle() (
+  agent_env
+  local action=$1 config="$HOME/.cache/student" start pi began=$SECONDS
   local fresh_dir="" model=student96:latest unit state loaded attempt
-  install -d -m 700 "$config"
+  install -d -m 700 "$config" || return 1
   exec 9>"$config/student-start.lock"
   flock -w 100 9 || { printf 'Не удалось получить блокировку запуска.\n' >&2; return 1; }
+  diag "lifecycle action=$action started"
+  if [[ $action == start || $action == restart ]]; then
+    touch "$config/desired-running" || return 1
+  elif [[ $action == recover ]]; then
+    [[ -f "$config/desired-running" ]] || return 0
+  else
+    rm -f "$config/desired-running" || return 1
+  fi
   if [[ $action == restart ]]; then
     pi="$HOME/.pi/agent/bin/pi"
     [[ -x "$pi" ]] || { printf 'Pi не найден: %s\n' "$pi" >&2; return 1; }
@@ -60,11 +135,11 @@ agent_lifecycle() {
     install -d -m 700 "$HOME/.pi/agent/student-history"
     fresh_dir=$(mktemp -d "$HOME/.pi/agent/student-history/session.XXXXXXXX") || return 1
   fi
-  if [[ $action == unload ]]; then
+  if [[ $action == unload || $action == stop ]]; then
     for unit in student.service student-pi.service; do
       state=$(systemctl show "$unit" -p LoadState --value 2>/dev/null || true)
-      if [[ $state == loaded ]]; then
-        timeout 35s sudo -n systemctl stop "$unit" || return 1
+      if [[ $state == loaded ]] && systemctl is-active --quiet "$unit"; then
+        diag "Active system unit $unit must be stopped by desktop launcher"; return 1
       fi
     done
     for unit in student.service student-pi.service; do
@@ -99,48 +174,103 @@ agent_lifecycle() {
     printf "Не удалось подтвердить выгрузку модели.\n" >&2
     return 1
   fi
-  if [[ $action != stop ]] && ! tmux has-session -t "=$session" 2>/dev/null; then
-    if [[ $action != restart ]]; then
-    for start in "${STUDENT_START_SCRIPT:-$HOME/student-start.sh}" \
-      "$HOME/bin/student-start.sh" "$HOME/.local/bin/student-start.sh"; do
-      if [[ -f "$start" && -O "$start" ]]; then
-        timeout 90s bash "$start" 9>&- || printf 'Внешний скрипт запуска завершился с ошибкой.\n' >&2
-        break
+  if [[ $action != stop ]]; then
+    if agent_alive; then
+      diag "PI existing process reused; duration=$((SECONDS-began))s"
+      return 0
+    fi
+    if has_session; then
+      # Never kill an unknown live session; only remove a dead pane.
+      local panes
+      panes=$(tmux list-panes -t "=$session:" -F '#{pane_dead}') || return 1
+      if [[ -z "$panes" || "$panes" == *0* ]]; then
+        diag "Existing live tmux pane is not recognized as PI; refusing destructive recovery"
+        return 1
       fi
+      tmux kill-session -t "=$session" || return 1
+    fi
+    model_ready "$model" || return 1
+    pi="$HOME/.pi/agent/bin/pi"
+    [[ -x "$pi" ]] || { diag "PI executable missing: $pi"; return 1; }
+    timeout 15s "$pi" --version >/dev/null || { diag "PI --version failed (code $?)"; return 1; }
+    local -a args=(--provider ollama --model "$model")
+    if [[ -n $fresh_dir ]]; then args+=(--session-dir "$fresh_dir"); fi
+    if [[ $action == start ]]; then
+      for start in "${STUDENT_START_SCRIPT:-$HOME/student-start.sh}" "$HOME/bin/student-start.sh" "$HOME/.local/bin/student-start.sh"; do
+        if [[ -f "$start" && -O "$start" ]]; then
+          if ! timeout 90s bash "$start" 9>&-; then diag "External start script failed"; fi
+          if has_session; then
+            if wait_agent; then diag "External PI active"; return 0; fi
+            diag "External script left an unconfirmed session; not replacing live work"
+            return 1
+          fi
+          break
+        fi
+      done
+    fi
+    for attempt in 1 2; do
+      diag "PI launch attempt=$attempt"
+      if tmux new-session -d -s "$session" -c "$HOME" "$pi" "${args[@]}" 9>&-; then
+        if wait_agent; then
+          diag "PI process active; duration=$((SECONDS-began))s"
+          return 0
+        fi
+      fi
+      # The session may have vanished on early exit. Never kill a live,
+      # unrecognized pane on the basis of a failed readiness probe.
+      if has_session; then
+        diag "PI startup not confirmed; live session preserved"
+        return 1
+      fi
+      diag "PI exited before process readiness (attempt $attempt)"
     done
-    fi
-    if ! tmux has-session -t "=$session" 2>/dev/null; then
-      pi="$HOME/.pi/agent/bin/pi"
-      [[ -x "$pi" ]] || { printf 'Pi не найден: %s\n' "$pi" >&2; return 1; }
-      local -a args=(--provider ollama --model student96:latest)
-      if [[ -n $fresh_dir ]]; then args+=(--session-dir "$fresh_dir"); fi
-      tmux new-session -d -s "$session" -c "$HOME" "$pi" "${args[@]}" 9>&- || return 1
-      sleep 1
-    fi
-    tmux has-session -t "=$session" 2>/dev/null || { printf 'Pi завершился при запуске.\n' >&2; return 1; }
+    diag "PI startup failed after bounded retry"
+    return 1
   fi
-  flock -u 9
-  exec 9>&-
+  diag "PI stopped; duration=$((SECONDS-began))s"
+)
+
+watch_agent() (
+  agent_env
+  local config="$HOME/.cache/student" tries=0
+  install -d -m 700 "$config" || return 1
+  exec 8>"$config/student-watch.lock"
+  flock -n 8 || return 0
+  while [[ -f "$config/desired-running" ]]; do
+    if ! agent_alive; then
+      if (( tries >= 2 )); then diag "Watch recovery budget exhausted"; return 1; fi
+      tries=$((tries+1))
+      diag "Watch: recovery $tries"
+      if ! agent_lifecycle recover 8>&-; then diag "Watch: recovery failed"; fi
+    fi
+    sleep 3
+  done
+)
+
+launch_watch() {
+  nohup "$bindir/student" --agent-watch </dev/null >/dev/null 2>&1 &
 }
 
+
 agent_enter() {
+  agent_env
   agent_lifecycle start || return 1
-  if [[ -n ${TMUX:-} ]]; then
-    exec tmux switch-client -t "=$session"
-  fi
+  launch_watch
   exec tmux attach-session -t "=$session"
 }
 
 case "${1:-}" in
-  --agent-status|--agent-enter|--agent-start|--agent-stop|--agent-restart|--agent-unload)
+  --agent-status|--agent-enter|--agent-start|--agent-stop|--agent-restart|--agent-unload|--agent-watch|--agent-attach)
     [[ $(id -un) == "$account" ]] || { printf 'Требуется пользователь %s.\n' "$account" >&2; exit 1; }
     case "$1" in
-      --agent-status) agent_status ;;
+      --agent-status) agent_env; agent_status ;;
+      --agent-watch) watch_agent ;;
+      --agent-attach) agent_env; exec tmux attach-session -t "=$session" ;;
       --agent-enter) agent_enter ;;
-      --agent-start) agent_lifecycle start ;;
+      --agent-start) agent_lifecycle start && launch_watch ;;
       --agent-stop) agent_lifecycle stop ;;
       --agent-unload) agent_lifecycle unload ;;
-      --agent-restart) agent_lifecycle restart ;;
+      --agent-restart) agent_lifecycle restart && launch_watch ;;
     esac
     exit
     ;;
@@ -187,27 +317,35 @@ start_existing() {
     local state
     state=$(timeout 4s systemctl is-active "$unit" 2>/dev/null || true)
     case "$state" in
-      active|activating) ;;
+      active) ;;
+      activating) timeout 35s bash -c 'until systemctl is-active --quiet "$1"; do sleep 0.5; done' _ "$unit" || return 1 ;;
       inactive|failed)
         printf 'Запуск существующего unit %s.\n' "$unit"
-        timeout 35s sudo -n systemctl start "$unit" ||
-          printf 'Unit %s не запущен. Проверьте штатную авторизацию и журнал.\n' "$unit" >&2
+        sudo systemctl start "$unit" || { printf 'Unit %s не запущен.\n' "$unit" >&2; return 1; }
         ;;
     esac
   done
 }
 
+stop_existing_agent_units() {
+  local unit
+  for unit in student.service student-pi.service; do
+    if systemctl is-active --quiet "$unit"; then sudo systemctl stop "$unit" || return 1; fi
+  done
+}
+
 print_status
 while true; do
-  printf '\n1. Открыть терминал Студента\n2. QR-код сопряжения\n3. Диагностика подключения\n4. Перезапуск (обнуление контекста)\n5. Остановить Студента\n6. Полная остановка и освобождение памяти\n0. Закрыть терминал\n> '
+  printf '\n1. Открыть терминал Студента\n2. QR-код сопряжения\n3. Диагностика подключения\n4. Перезапуск (обнуление контекста)\n5. Остановить Студента\n6. Полная остановка и освобождение памяти\n7. Доверенные ключи\n0. Закрыть терминал\n> '
   read -r selection || break
   case "$selection" in
     1)
-      start_existing "$ollama_unit" "$ssh_unit" "$iroh_unit"
+      start_existing "$ollama_unit" || continue
+      if ! start_existing "$ssh_unit" "$iroh_unit"; then printf "Транспорт недоступен; локальный агент независим.\n" >&2; fi
       as_student "$bindir/student" --agent-enter || printf "Ошибка запуска или подключения PI. Код: %s\n" "$?" >&2
       ;;
     2)
-      start_existing "$ssh_unit" "$iroh_unit"
+      start_existing "$ssh_unit" "$iroh_unit" || continue
       if as_student "$pair"; then
         printf '\nСопряжение завершено.\n'
       else
@@ -225,17 +363,27 @@ while true; do
       case "$confirm" in
         y|Y|д|Д)
           if [[ $selection == 4 ]]; then
-            as_student "$bindir/student" --agent-restart && as_student "$bindir/student" --agent-enter || true
+            as_student "$bindir/student" --agent-restart && as_student "$bindir/student" --agent-attach || printf "Ошибка перезапуска, код %s\n" "$?" >&2
           else
+            stop_existing_agent_units || continue
             as_student "$bindir/student" --agent-stop || printf "Остановка не подтверждена. Код: %s\n" "$?" >&2
           fi
           ;;
       esac
       ;;
     6)
+      stop_existing_agent_units || continue
       as_student "$bindir/student" --agent-unload || printf "Полная остановка не подтверждена.\n" >&2
       ;;
+    7)
+      as_student "$pair" --list-keys || { printf "Не удалось получить ключи.\n" >&2; continue; }
+      read -r -p "Отпечаток для отзыва (Enter — отмена): " pin || continue
+      if [[ -n $pin ]]; then
+        read -r -p "Отозвать этот ключ? [y/N] " confirm || continue
+        case "$confirm" in y|Y|д|Д) as_student "$pair" --revoke "$pin" || printf "Отзыв не подтверждён.\n" >&2 ;; esac
+      fi
+      ;;
     0) break ;;
-    *) printf 'Выберите пункт от 0 до 6.\n' ;;
+    *) printf 'Выберите пункт от 0 до 7.\n' ;;
   esac
 done

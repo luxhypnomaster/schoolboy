@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 [[ $EUID == 0 && $(uname -m) == x86_64 ]]
 cd "$(dirname "$0")"
+grep -Eq '^[0-9a-f]{64}  student-pair-wire$' SHA256SUMS || { echo "Use the CI-built Student installer package (pair wire checksum required)"; exit 1; }
 sha256sum --strict -c SHA256SUMS
 install -d -m 755 /var/log/student
 exec > >(tee -a "$(mktemp /var/log/student/install.XXXXXXXX.log)") 2>&1
@@ -10,7 +11,7 @@ for cmd in python3 qrencode tmux ssh-keyscan curl flock systemctl ollama; do
 done
 # Reuse provisioned Student runtime; never download or overwrite agent data.
 test -f student.png
-test -x /usr/local/libexec/schoolboy/schoolboy-pair-wire
+test -s student-pair-wire
 getent passwd student >/dev/null || { echo "Provisioned Student account required"; exit 1; }
 home=$(getent passwd student | cut -d: -f6)
 [[ $home == /home/student ]]

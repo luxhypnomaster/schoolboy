@@ -9,6 +9,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::{timeout, timeout_at, Instant};
 
 const LIFETIME: Duration = Duration::from_secs(300);
+const STUDENT_LIFETIME: Duration = Duration::from_secs(900);
 const ATTEMPT_TIME: Duration = Duration::from_secs(8);
 const ATTEMPTS: usize = 5;
 
@@ -60,8 +61,8 @@ async fn attempt(
     };
     if accepted {
         // Registration is committed even if the acknowledgement is lost.
-        let _ = send.write_all(b"OK\n").await;
-        let _ = send.finish();
+        send.write_all(b"OK\n").await?;
+        send.finish()?;
         let _ = timeout(Duration::from_secs(2), send.stopped()).await;
     } else {
         let _ = send.write_all(b"NO\n").await;
@@ -72,6 +73,11 @@ async fn attempt(
 }
 
 async fn run() -> Result<()> {
+    let lifetime = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => LIFETIME,
+        [mode] if mode == "--student" => STUDENT_LIFETIME,
+        _ => bail!("invalid pairing mode"),
+    };
     let mut input = std::io::stdin().lock();
     let mut secret = String::new();
     input.read_line(&mut secret)?;
@@ -89,7 +95,7 @@ async fn run() -> Result<()> {
     timeout(Duration::from_secs(25), endpoint.online())
         .await
         .context("Iroh relay did not become ready")?;
-    let deadline = Instant::now() + LIFETIME;
+    let deadline = Instant::now() + lifetime;
     println!("ENDPOINT {}", endpoint.id());
     std::io::stdout().flush()?;
 
@@ -103,9 +109,10 @@ async fn run() -> Result<()> {
         else {
             continue;
         };
-        if matches!(timeout_at(deadline, attempt(connection, token, &mut input)).await, Ok(Ok(true))) {
-            endpoint.close().await;
-            return Ok(());
+        match timeout_at(deadline, attempt(connection, token, &mut input)).await {
+            Ok(Ok(true)) => { endpoint.close().await; return Ok(()); }
+            Ok(Ok(false)) | Err(_) => {},
+            Ok(Err(error)) => { eprintln!("Pair attempt failed: {error}"); }
         }
     }
     endpoint.close().await;

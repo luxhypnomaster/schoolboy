@@ -16,7 +16,8 @@ if (("${#missing[@]}")); then
   printf 'В существующей системе отсутствуют команды: %s\n' "${missing[*]}" >&2
   exit 1
 fi
-test -x /usr/local/libexec/schoolboy/schoolboy-pair-wire
+test -s student-pair-wire
+test -s agent-terminal
 getent passwd student >/dev/null
 
 test -f student.png
@@ -49,7 +50,13 @@ finally:
 PYSSH
 install -d -m 755 /usr/local/libexec/student /usr/local/bin \
   /usr/local/share/applications /usr/local/share/icons/hicolor/512x512/apps
-install -m 755 student-pair /usr/local/libexec/student/
+backup=$(mktemp -d /var/log/student-backup.XXXXXXXX)
+for path in /usr/local/bin/student /usr/local/bin/agent-terminal /usr/local/libexec/student/student-pair /usr/local/libexec/student/student-pair-wire /usr/local/share/applications/student.desktop /usr/local/share/icons/hicolor/512x512/apps/student.png; do
+  if [[ -f $path ]]; then cp -a --parents "$path" "$backup"; fi
+done
+printf 'Резервная копия файлов: %s\n' "$backup"
+install -m 755 student-pair student-pair-wire /usr/local/libexec/student/
+install -m 755 agent-terminal /usr/local/bin/agent-terminal
 install -m 755 student /usr/local/bin/student
 ln -sfn /usr/local/libexec/student/student-pair /usr/local/bin/student-pair
 install -m 644 student.desktop /usr/local/share/applications/student.desktop

@@ -1,33 +1,62 @@
 name: Student R7 regression
 on:
   push:
-    branches: [feat/student-r7-adaptation]
+    branches: [feat/student-r7-adaptation, fix/student-lifecycle-02]
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   regression:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Syntax and isolation
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y tmux qrencode openssh-client
+      - name: Syntax, isolation and integrity
         run: |
           cd linux/student
-          bash -n student install.sh install-universal.sh
+          for f in student install.sh install-universal.sh agent-terminal test-lifecycle.sh test-reinstall.sh; do bash -n "$f"; done
           python3 -m py_compile student-pair
+          python3 test-pair.py
           grep -F 'account=student' student
           grep -F 'model=student96:latest' student
           grep -F 'iroh_unit=$(unit_for student-iroh.service' student
           grep -F '"type": "scroll-agent"' student-pair
           grep -F 'proc.stat().st_uid != UID' student-pair
-          grep -F 'Icon=student' student.desktop
+          grep -F 'Icon=/usr/local/share/icons/hicolor/512x512/apps/student.png' student.desktop
           grep -F 'User=student' student-iroh.service
           ! grep -E 'systemctl restart|ollama pull|apt-get' install-universal.sh
-          for f in student install.sh install-universal.sh; do bash -n "$f"; done
+          sha256sum --strict -c SHA256SUMS
       - name: Behavioral lifecycle
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash linux/student/test-lifecycle.sh
       - name: Reinstall and identity preservation
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash linux/student/test-reinstall.sh
-      - name: Package integrity
+  package:
+    needs: regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+      - name: Build and verify temporary pairing transport
         run: |
-          cd linux/student
-          test -s student.png || { echo 'BLOCKED: approved student.png missing'; exit 1; }
-          test -s SHA256SUMS
+          cargo test --locked --manifest-path rust/Cargo.toml --features linux-pair --bin schoolboy-pair-wire
+          cargo build --locked --manifest-path rust/Cargo.toml --features linux-pair --bin schoolboy-pair-wire --release
+      - name: Package installer
+        run: |
+          mkdir -p build/student
+          cp linux/student/{student,student-pair,student.desktop,student-iroh.service,install.sh,install-universal.sh,student.png,agent-terminal,SHA256SUMS} build/student/
+          install -m 755 rust/target/release/schoolboy-pair-wire build/student/student-pair-wire
+          cd build/student
+          sha256sum student-pair-wire >> SHA256SUMS
           sha256sum --strict -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: student-lifecycle-02-x86_64
+          path: build/student/
+          if-no-files-found: error
