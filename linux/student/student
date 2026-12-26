@@ -10,7 +10,7 @@ as_student() {
   if [[ $(id -un) == "$account" ]]; then
     "$@"
   else
-    sudo -n -u "$account" -H -- "$@"
+    sudo -u "$account" -H -- "$@"
   fi
 }
 
@@ -204,7 +204,7 @@ while true; do
   case "$selection" in
     1)
       start_existing "$ollama_unit" "$ssh_unit" "$iroh_unit"
-      as_student "$bindir/student" --agent-enter || true
+      as_student "$bindir/student" --agent-enter || printf "Ошибка запуска или подключения PI. Код: %s\n" "$?" >&2
       ;;
     2)
       start_existing "$ssh_unit" "$iroh_unit"
@@ -227,7 +227,7 @@ while true; do
           if [[ $selection == 4 ]]; then
             as_student "$bindir/student" --agent-restart && as_student "$bindir/student" --agent-enter || true
           else
-            as_student "$bindir/student" --agent-stop || true
+            as_student "$bindir/student" --agent-stop || printf "Остановка не подтверждена. Код: %s\n" "$?" >&2
           fi
           ;;
       esac
