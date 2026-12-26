@@ -2,7 +2,7 @@
 Type=Application
 Name=Студент
 Comment=Терминал, сопряжение и диагностика
-Exec=/usr/local/bin/student
-Icon=student
-Terminal=true
+Exec=xfce4-terminal --geometry=120x60 --execute /usr/local/bin/student
+Icon=/usr/local/share/icons/hicolor/512x512/apps/student.png
+Terminal=false
 Categories=System;TerminalEmulator;
