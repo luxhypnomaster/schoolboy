@@ -1409,7 +1409,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       buttons = [
         _control('Копировать', _reportMenu),
         _control('Вставить', () => _paste(terminal)),
-        _control('⌨', () => _editDraft(terminal)),
+        _control('Ввод', () => _editDraft(terminal)),
         _control('Enter', _ready ? () => _enter(terminal) : null),
         _control(
           'Esc',
@@ -1420,10 +1420,22 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
     return SizedBox(
       height: 18,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Row(children: buttons),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final normal = !_selecting && parts == null;
+          final buttonWidth = constraints.hasBoundedWidth
+              ? max(56.0, (constraints.maxWidth - 6) / 6)
+              : 56.0;
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: Row(
+              children: normal
+                  ? buttons.map((button) => SizedBox(width: buttonWidth, child: button)).toList()
+                  : buttons,
+            ),
+          );
+        },
       ),
     );
   }
@@ -1600,11 +1612,13 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         if (box is! RenderBox || !box.hasSize) return;
         final y = box.localToGlobal(Offset.zero).dy.round();
         final height = box.size.height.round();
-        final geometry = '$y:$height';
+        final inset = MediaQuery.viewPaddingOf(_headerKey.currentContext!).top.round();
+        final geometry = '$y:$height:$inset';
         if (_lastHeaderGeometry == geometry) return;
         _lastHeaderGeometry = geometry;
         ScrollDiag.event('HEADER_LOCAL_Y_DP', y);
         ScrollDiag.event('HEADER_HEIGHT_DP', height);
+        ScrollDiag.event('HEADER_VIEW_INSET_DP', inset);
         unawaited(_recordNativeGeometry());
       });
     }
