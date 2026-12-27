@@ -18,6 +18,7 @@ jobs:
           for f in student install.sh install-universal.sh agent-terminal test-lifecycle.sh test-reinstall.sh; do bash -n "$f"; done
           python3 -m py_compile student-pair
           python3 test-pair.py
+          bash test-window.sh
           grep -F 'account=student' student
           grep -F 'model=student96:latest' student
           grep -F 'iroh_unit=$(unit_for student-iroh.service' student
@@ -45,8 +46,9 @@ jobs:
           flutter-version: '3.47.5'
       - name: Build and verify temporary pairing transport
         run: |
-          cargo test --locked --manifest-path rust/Cargo.toml --features linux-pair --bin schoolboy-pair-wire
-          cargo build --locked --manifest-path rust/Cargo.toml --features linux-pair --bin schoolboy-pair-wire --release
+          cargo test --release --locked --manifest-path rust/Cargo.toml --features linux-pair --bin schoolboy-pair-wire
+          cargo build --locked --manifest-path rust/Cargo.toml --features linux-pair --bin schoolboy-pair-wire --example scroll_compat --release
+          python3 scripts/test-student-pair-wire.py rust/target/release/schoolboy-pair-wire rust/target/release/examples/scroll_compat
       - name: Package installer
         run: |
           mkdir -p build/student

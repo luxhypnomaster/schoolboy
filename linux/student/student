@@ -51,6 +51,7 @@ agent_alive() {
 import os, sys
 from pathlib import Path
 target = os.fsencode(sys.argv[1])
+paths = {target, os.path.realpath(target), b"pi"}
 pending = [int(line.split()[1]) for line in sys.argv[2].splitlines()
            if len(line.split()) == 2 and line.split()[0] == "0"]
 seen = set()
@@ -66,7 +67,7 @@ while pending:
         args = (proc / "cmdline").read_bytes().split(b"\0")
         # Node may set the process title to pi; executable scripts include
         # their absolute path in argv. Do not equate any live shell with Pi.
-        if target in args or (args and args[0] == b"pi"):
+        if (args and args[0] in paths) or (len(args) > 1 and args[1] in paths):
             sys.exit(0)
         pending.extend(map(int, (proc / "task" / str(pid) / "children").read_text().split()))
     except (OSError, ValueError):
@@ -210,7 +211,7 @@ agent_lifecycle() (
     fi
     for attempt in 1 2; do
       diag "PI launch attempt=$attempt"
-      if tmux new-session -d -s "$session" -c "$HOME" "$pi" "${args[@]}" 9>&-; then
+      if tmux new-session -d -s "$session" -c "$HOME" "$bindir/student" --agent-run "$pi" "${args[@]}" 9>&-; then
         if wait_agent; then
           diag "PI process active; duration=$((SECONDS-began))s"
           return 0
@@ -260,11 +261,19 @@ agent_enter() {
 }
 
 case "${1:-}" in
-  --agent-status|--agent-enter|--agent-start|--agent-stop|--agent-restart|--agent-unload|--agent-watch|--agent-attach)
+  --agent-status|--agent-enter|--agent-start|--agent-stop|--agent-restart|--agent-unload|--agent-watch|--agent-attach|--agent-run)
     [[ $(id -un) == "$account" ]] || { printf 'Требуется пользователь %s.\n' "$account" >&2; exit 1; }
     case "$1" in
       --agent-status) agent_env; agent_status ;;
       --agent-watch) watch_agent ;;
+      --agent-run)
+        agent_env
+        shift
+        [[ ${1:-} == "$HOME/.pi/agent/bin/pi" ]] || exit 2
+        if "$@"; then rc=0; else rc=$?; fi
+        diag "PI exited code=$rc"
+        exit "$rc"
+        ;;
       --agent-attach) agent_env; exec tmux attach-session -t "=$session" ;;
       --agent-enter) agent_enter ;;
       --agent-start) agent_lifecycle start && launch_watch ;;
