@@ -13,11 +13,13 @@ import io.flutter.plugin.common.MethodChannel
 
 class ScrollClipboardPlugin : FlutterPlugin {
     private var channel: MethodChannel? = null
+    private var menuBack: OverlayMenuBack? = null
     private var savedFitInsets: Int? = null
     private var savedGravity: Int? = null
     private var anchoredView: java.lang.ref.WeakReference<android.view.View>? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        menuBack = OverlayMenuBack(binding.binaryMessenger)
         val context = binding.applicationContext
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         channel = MethodChannel(binding.binaryMessenger, "schoolboy/clipboard").also {
@@ -119,6 +121,8 @@ class ScrollClipboardPlugin : FlutterPlugin {
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        menuBack?.dispose()
+        menuBack = null
         channel?.setMethodCallHandler(null)
         channel = null
     }
