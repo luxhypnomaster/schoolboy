@@ -15,9 +15,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/$GITHUB_REPOSITORY/actions/runs/52028709571 --jq '.head_sha + " " + .conclusion' | grep -Fx '4d95813a0c1899d691663cf6ac42f944a23e0fda success'
-          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/17943911824/zip > student-lifecycle-02-x86_64.zip
-          echo '5094937d47749ea634301d39ffddcacef559f8567ae0d9622e75199933c7f928  student-lifecycle-02-x86_64.zip' | sha256sum -c -
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/52296493505 --jq '.head_sha + " " + .conclusion' | grep -Fx '85ff85f45f27725eb2b9555fe588ecc691e9e9ef success'
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/18050238942/zip > student-lifecycle-02-x86_64.zip
+          echo '62cfbea41c629aa75c63a640e35839ae209a0db95c9f3861fa1c8f45b0c0d09a  student-lifecycle-02-x86_64.zip' | sha256sum -c -
           unzip -q student-lifecycle-02-x86_64.zip -d package
           (cd package && sha256sum --strict -c SHA256SUMS && test -s student-pair-wire)
       - name: Publish immutable installer
@@ -25,8 +25,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create student-lifecycle-02-4d95813 student-lifecycle-02-x86_64.zip --repo "$GITHUB_REPOSITORY" --target 4d95813a0c1899d691663cf6ac42f944a23e0fda --title 'Student Lifecycle 02 — device acceptance' --notes 'Verified CI 52028709571; device acceptance pending.' --prerelease
+          gh release create student-lifecycle-02-85ff85f student-lifecycle-02-x86_64.zip --repo "$GITHUB_REPOSITORY" --target 85ff85f45f27725eb2b9555fe588ecc691e9e9ef --title 'Student Lifecycle 02 — device acceptance' --notes 'Verified CI 52296493505; device acceptance pending.' --prerelease
       - name: Verify anonymous download
         run: |
-          curl -fL --retry 5 -o public.zip "https://github.com/$GITHUB_REPOSITORY/releases/download/student-lifecycle-02-4d95813/student-lifecycle-02-x86_64.zip"
-          echo '5094937d47749ea634301d39ffddcacef559f8567ae0d9622e75199933c7f928  public.zip' | sha256sum -c -
+          curl -fL --retry 5 -o public.zip "https://github.com/$GITHUB_REPOSITORY/releases/download/student-lifecycle-02-85ff85f/student-lifecycle-02-x86_64.zip"
+          echo '62cfbea41c629aa75c63a640e35839ae209a0db95c9f3861fa1c8f45b0c0d09a  public.zip' | sha256sum -c -
