@@ -3,6 +3,9 @@ on:
   push:
     branches: [fix/student-lifecycle-02]
     paths: ['.github/workflows/publish-student-lifecycle-02.yml']
+concurrency:
+  group: student-publish-85ff85f
+  cancel-in-progress: false
 permissions:
   actions: read
   contents: write
@@ -20,12 +23,48 @@ jobs:
           echo '62cfbea41c629aa75c63a640e35839ae209a0db95c9f3861fa1c8f45b0c0d09a  student-lifecycle-02-x86_64.zip' | sha256sum -c -
           unzip -q student-lifecycle-02-x86_64.zip -d package
           (cd package && sha256sum --strict -c SHA256SUMS && test -s student-pair-wire)
-      - name: Publish immutable installer
+      - name: Verify or create exact tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create student-lifecycle-02-85ff85f student-lifecycle-02-x86_64.zip --repo "$GITHUB_REPOSITORY" --target 85ff85f45f27725eb2b9555fe588ecc691e9e9ef --title 'Student Lifecycle 02 — device acceptance' --notes 'Verified CI 52296493505; device acceptance pending.' --prerelease
+          tag=student-lifecycle-02-85ff85f
+          target=85ff85f45f27725eb2b9555fe588ecc691e9e9ef
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > tag.json 2> tag.err; then
+            jq -e --arg sha "$target" '.object.type == "commit" and .object.sha == $sha' tag.json
+          else
+            cat tag.err >&2
+            grep -q 'HTTP 404' tag.err
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$target"
+          fi
+      - name: Verify or create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=student-lifecycle-02-85ff85f
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > release.json 2> release.err; then
+            jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false' release.json
+          else
+            cat release.err >&2
+            grep -q 'HTTP 404' release.err
+            gh release create "$tag" --verify-tag --repo "$GITHUB_REPOSITORY" --title 'Student Lifecycle 02 — device acceptance' --notes 'Verified CI 52296493505; device acceptance pending.' --prerelease
+          fi
+      - name: Verify or upload release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=student-lifecycle-02-85ff85f
+          asset=student-lifecycle-02-x86_64.zip
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > release.json
+          if jq -e --arg asset "$asset" '.assets[] | select(.name == $asset)' release.json >/dev/null; then
+            mkdir -p existing
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir existing
+            cmp "$asset" "existing/$asset"
+          else
+            gh release upload "$tag" "$asset" --repo "$GITHUB_REPOSITORY"
+          fi
       - name: Verify anonymous download
         run: |
           curl -fL --retry 5 -o public.zip "https://github.com/$GITHUB_REPOSITORY/releases/download/student-lifecycle-02-85ff85f/student-lifecycle-02-x86_64.zip"
