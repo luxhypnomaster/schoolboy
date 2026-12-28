@@ -12,23 +12,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 85ff85f45f27725eb2b9555fe588ecc691e9e9ef
+          ref: 630c817db96240290878c15073f320fd3aeb1e50
           fetch-depth: 0
       - name: Download exact successful CI artifact and verify
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/$GITHUB_REPOSITORY/actions/runs/52296493505 --jq '.head_sha + " " + .conclusion' | grep -Fx '85ff85f45f27725eb2b9555fe588ecc691e9e9ef success'
-          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/18050238942/zip > student-lifecycle-02-x86_64.zip
-          echo '62cfbea41c629aa75c63a640e35839ae209a0db95c9f3861fa1c8f45b0c0d09a  student-lifecycle-02-x86_64.zip' | sha256sum -c -
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/52303110134 --jq '.head_sha + " " + .conclusion' | grep -Fx '630c817db96240290878c15073f320fd3aeb1e50 success'
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/18051884222/zip > student-lifecycle-02-x86_64.zip
+          echo 'a6d2f63ec0478e12e85cf99c3d49f80bad3126da56f29b10e3b2a883ef3ed6a5  student-lifecycle-02-x86_64.zip' | sha256sum -c -
           unzip -q student-lifecycle-02-x86_64.zip -d package
           (cd package && sha256sum --strict -c SHA256SUMS && test -s student-pair-wire)
       - name: Prepare and verify exact lightweight tag
         run: |
           set -euo pipefail
-          tag=student-lifecycle-02-85ff85f
-          target=85ff85f45f27725eb2b9555fe588ecc691e9e9ef
+          tag=student-lifecycle-02-630c817
+          target=630c817db96240290878c15073f320fd3aeb1e50
           test "$(git rev-parse HEAD)" = "$target"
           remote="$(git ls-remote --tags origin "refs/tags/$tag")"
           if [ -z "$remote" ]; then
@@ -41,8 +41,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create student-lifecycle-02-85ff85f student-lifecycle-02-x86_64.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Student Lifecycle 02 — device acceptance' --notes 'Verified CI 52296493505; device acceptance pending.' --prerelease
+          gh release create student-lifecycle-02-630c817 student-lifecycle-02-x86_64.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Student Lifecycle 02 — device acceptance' --notes 'Verified CI 52303110134; device acceptance pending.' --prerelease
       - name: Verify anonymous download
         run: |
-          curl -fL --retry 5 -o public.zip "https://github.com/$GITHUB_REPOSITORY/releases/download/student-lifecycle-02-85ff85f/student-lifecycle-02-x86_64.zip"
-          echo '62cfbea41c629aa75c63a640e35839ae209a0db95c9f3861fa1c8f45b0c0d09a  public.zip' | sha256sum -c -
+          curl -fL --retry 5 -o public.zip "https://github.com/$GITHUB_REPOSITORY/releases/download/student-lifecycle-02-630c817/student-lifecycle-02-x86_64.zip"
+          echo 'a6d2f63ec0478e12e85cf99c3d49f80bad3126da56f29b10e3b2a883ef3ed6a5  public.zip' | sha256sum -c -
