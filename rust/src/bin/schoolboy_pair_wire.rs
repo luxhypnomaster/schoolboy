@@ -36,11 +36,13 @@ async fn attempt(
     connection: Connection,
     token: &[u8],
     input: &mut impl BufRead,
+    attempt_time: Duration,
+    ack_time: Duration,
 ) -> Result<bool> {
-    let (mut send, recv) = timeout(ATTEMPT_TIME, connection.accept_bi()).await??;
+    let (mut send, recv) = timeout(attempt_time, connection.accept_bi()).await.context("waiting for bidirectional stream")??;
     let mut reader = BufReader::new(recv.take(256));
     let mut request = Vec::new();
-    let received = timeout(ATTEMPT_TIME, async {
+    let received = timeout(attempt_time, async {
         reader.read_until(b'\n', &mut request).await?;
         reader.read_until(b'\n', &mut request).await
     }).await;
@@ -63,7 +65,7 @@ async fn attempt(
         // Registration is committed even if the acknowledgement is lost.
         send.write_all(b"OK\n").await?;
         send.finish()?;
-        let _ = timeout(Duration::from_secs(2), send.stopped()).await;
+        let _ = timeout(ack_time, send.stopped()).await;
     } else {
         let _ = send.write_all(b"NO\n").await;
         let _ = send.finish();
@@ -88,28 +90,33 @@ async fn run() -> Result<()> {
 
     // Only the stream transport is reused here. This temporary endpoint has
     // its own identity and never forwards to the regular SSH daemon.
+    let student = lifetime == STUDENT_LIFETIME;
+    let attempt_time = if student { STUDENT_LIFETIME } else { ATTEMPT_TIME };
+    let ack_time = Duration::from_secs(if student { 60 } else { 2 });
     let endpoint = Endpoint::builder(presets::N0)
         .alpns(vec![iroh_ssh::IrohSsh::ALPN()])
         .bind()
         .await?;
-    timeout(Duration::from_secs(25), endpoint.online())
+    timeout(Duration::from_secs(if student { 120 } else { 25 }), endpoint.online())
         .await
         .context("Iroh relay did not become ready")?;
     let deadline = Instant::now() + lifetime;
     println!("ENDPOINT {}", endpoint.id());
     std::io::stdout().flush()?;
 
-    for _ in 0..ATTEMPTS {
+    let mut attempts = 0;
+    while Instant::now() < deadline && (student || attempts < ATTEMPTS) {
+        attempts += 1;
         let incoming = match timeout_at(deadline, endpoint.accept()).await {
             Ok(Some(incoming)) => incoming,
             _ => break,
         };
         let Ok(Ok(connection)) =
-            timeout_at(deadline.min(Instant::now() + ATTEMPT_TIME), incoming).await
+            timeout_at(deadline.min(Instant::now() + attempt_time), incoming).await
         else {
             continue;
         };
-        match timeout_at(deadline, attempt(connection, token, &mut input)).await {
+        match timeout_at(deadline, attempt(connection, token, &mut input, attempt_time, ack_time)).await {
             Ok(Ok(true)) => { endpoint.close().await; return Ok(()); }
             Ok(Ok(false)) | Err(_) => {},
             Ok(Err(error)) => { eprintln!("Pair attempt failed: {error}"); }
