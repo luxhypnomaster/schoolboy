@@ -283,6 +283,10 @@ case "${1:-}" in
     esac
     exit
     ;;
+  attach)
+    as_student "$bindir/student" --agent-attach
+    exit
+    ;;
   start|stop|restart|status|unload)
     as_student "$bindir/student" "--agent-$1"
     exit
@@ -343,6 +347,12 @@ stop_existing_agent_units() {
   done
 }
 
+open_agent_window() {
+  command -v xfce4-terminal >/dev/null || { printf 'xfce4-terminal не найден.\n' >&2; return 1; }
+  nohup "$bindir/agent-terminal" student --attach </dev/null >/dev/null 2>&1 &
+  printf 'Открывается отдельное окно Студента.\n'
+}
+
 print_status
 while true; do
   printf '\n1. Открыть терминал Студента\n2. QR-код сопряжения\n3. Диагностика подключения\n4. Перезапуск (обнуление контекста)\n5. Остановить Студента\n6. Полная остановка и освобождение памяти\n7. Доверенные ключи\n0. Закрыть терминал\n> '
@@ -351,10 +361,15 @@ while true; do
     1)
       start_existing "$ollama_unit" || continue
       if ! start_existing "$ssh_unit" "$iroh_unit"; then printf "Транспорт недоступен; локальный агент независим.\n" >&2; fi
-      as_student "$bindir/student" --agent-enter || printf "Ошибка запуска или подключения PI. Код: %s\n" "$?" >&2
+      as_student "$bindir/student" --agent-start && open_agent_window || printf "Ошибка запуска или открытия окна PI. Код: %s\n" "$?" >&2
       ;;
     2)
       start_existing "$ssh_unit" "$iroh_unit" || continue
+      start_existing "$ollama_unit" || continue
+      if ! as_student "$bindir/student" --agent-start; then
+        printf "PI не готов; QR не выдан. Проверьте диагностику.\n" >&2
+        continue
+      fi
       if as_student "$pair"; then
         printf '\nСопряжение завершено.\n'
       else
@@ -372,7 +387,7 @@ while true; do
       case "$confirm" in
         y|Y|д|Д)
           if [[ $selection == 4 ]]; then
-            as_student "$bindir/student" --agent-restart && as_student "$bindir/student" --agent-attach || printf "Ошибка перезапуска, код %s\n" "$?" >&2
+            as_student "$bindir/student" --agent-restart && open_agent_window || printf "Ошибка перезапуска, код %s\n" "$?" >&2
           else
             stop_existing_agent_units || continue
             as_student "$bindir/student" --agent-stop || printf "Остановка не подтверждена. Код: %s\n" "$?" >&2
