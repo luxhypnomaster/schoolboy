@@ -29,6 +29,7 @@ import 'history.dart';
 import 'history_page.dart';
 import 'live_history.dart';
 import 'preferences.dart';
+import 'session_archive.dart';
 import 'terminal_view.dart';
 import 'text_buffer.dart';
 
@@ -54,6 +55,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Timer? _outputPoll;
   bool _rawLive = false;
   int _historyStart = -2000;
+  int? _archiveStart;
+  int _archiveEnd = 0;
+  int _archiveLimit = 0;
   bool _historyAtStart = false;
   bool _sendingDraft = false;
   bool _readingHistory = false;
@@ -1627,20 +1631,45 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     ),
   );
 
-  bool get _hasTmuxHistory {
+  String get _historyTmux {
     final target = _session?.displayName;
     final profile = _session?.pendingProfile ??
         (_profile?.target == target ? _profile : null);
-    return (profile != null ? profile.tmuxSession ?? '' : _prefs.tmux).trim().isNotEmpty;
+    return (profile != null ? profile.tmuxSession ?? '' : _prefs.tmux).trim();
   }
 
+  bool get _hasTmuxHistory => _historyTmux.isNotEmpty;
+
   Future<void> _openHistory() async {
-    if (_readingHistory || !_ready || _history != null || !_hasTmuxHistory) return;
+    if (_readingHistory || _history != null || !_hasTmuxHistory) return;
     final tab = _terminalTab.currentState;
     if (tab == null) return;
     final epoch = ++_historyEpoch;
     setState(() => _readingHistory = true);
     try {
+      final target = _session?.displayName;
+      if (target != null) {
+        final directory = await ScrollSessionArchive.location(target, _historyTmux);
+        final page = await ScrollSessionArchive.page(directory);
+        if (!mounted || epoch != _historyEpoch || tab != _terminalTab.currentState) return;
+        if (page.text.isNotEmpty) {
+          final history = _snapshot(page.text);
+          _viewport.currentState?.clearSelection();
+          setState(() {
+            _archiveStart = page.start;
+            _archiveEnd = _archiveLimit = page.end;
+            _history = history;
+            _readingHistory = false;
+          });
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && identical(_history, history)) {
+              _viewport.currentState?.enterHistory();
+            }
+          });
+          return;
+        }
+      }
+      if (!_ready) throw StateError('Архив ещё пуст.');
       // Do not race a watchdog capture on the same SSH channel.
       for (var i = 0; tab.historyBusy && i < 80; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -1654,6 +1683,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _viewport.currentState?.clearSelection();
       setState(() {
         _history = history;
+        _archiveStart = null;
         _historyStart = -2000;
         _historyAtStart = historyLineCount(text) < historyPageSize;
         _readingHistory = false;
@@ -1680,7 +1710,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _pageHistory(bool older) async {
     final tab = _terminalTab.currentState;
     final previous = _history;
-    if (tab == null || previous == null || _readingHistory || tab.historyBusy || _selecting) return;
+    if (previous == null || _readingHistory || _selecting) return;
+    if (_archiveStart != null) {
+      await _pageArchive(older);
+      return;
+    }
+    if (tab == null || tab.historyBusy) return;
     if (older && _historyAtStart) return;
     if (!older && _historyStart == -2000) return;
     final epoch = ++_historyEpoch;
@@ -1699,6 +1734,42 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       });
     } catch (_) {
       if (mounted && epoch == _historyEpoch) _notice('Не удалось загрузить страницу истории.');
+    } finally {
+      if (mounted && epoch == _historyEpoch) setState(() => _readingHistory = false);
+    }
+  }
+
+  Future<void> _pageArchive(bool older) async {
+    final target = _session?.displayName;
+    final start = _archiveStart;
+    final previous = _history;
+    if (target == null || start == null || previous == null) return;
+    if (older ? start == 0 : _archiveEnd >= _archiveLimit) return;
+    final end = older ? start : min(_archiveEnd + historyPageSize, _archiveLimit);
+    final epoch = ++_historyEpoch;
+    setState(() => _readingHistory = true);
+    try {
+      final directory = await ScrollSessionArchive.location(target, _historyTmux);
+      final page = await ScrollSessionArchive.page(directory,
+        end: end, size: older ? historyPageSize : end - _archiveEnd);
+      if (!mounted || epoch != _historyEpoch || _history != previous) return;
+      if (page.text.isEmpty) return;
+      final snapshot = _snapshot(page.text);
+      setState(() {
+        _archiveStart = page.start;
+        _archiveEnd = page.end;
+        _history = snapshot;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || epoch != _historyEpoch || !identical(_history, snapshot)) return;
+        if (older) {
+          _viewport.currentState?.toHistoryEnd();
+        } else {
+          _viewport.currentState?.toStart();
+        }
+      });
+    } catch (_) {
+      if (mounted && epoch == _historyEpoch) _notice('Не удалось прочитать архив Свитка.');
     } finally {
       if (mounted && epoch == _historyEpoch) setState(() => _readingHistory = false);
     }
@@ -1733,13 +1804,23 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
   }
 
-  void _live() => _showLive(raw: false);
+  void _live() => _showLive(raw: _rawLive);
+
+  void _jumpToEnd() {
+    final terminal = _liveTerminal;
+    if (_ready && _hasTmuxHistory &&
+        _terminalTab.currentState?.ownsShell == true && terminal != null) {
+      terminal.keyInput(TerminalKey.end, ctrl: true);
+    }
+    _live();
+  }
 
   void _showLive({required bool raw}) {
     _viewport.currentState?.clearSelection();
     final epoch = ++_historyEpoch;
     setState(() {
       _history = null;
+      _archiveStart = null;
       _readingHistory = false;
       _rawLive = raw;
     });
@@ -1833,7 +1914,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                             child: Text(
                               _history == null
                                   ? '$_agentName · $_status${mirror != null ? (_ready ? ' · Live' : ' · tmux') : ''}'
-                                  : '$_agentName · История tmux',
+                                  : '$_agentName · ${_archiveStart != null ? 'Архив' : 'История tmux'}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -1937,10 +2018,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                       ),
                     ),
                     if (terminal != null) SizedBox(height: 20, child: Row(children: [
-                      if (_ready && _history == null && _hasTmuxHistory) _icon(_readingHistory ? Icons.hourglass_empty : Icons.history, 'История tmux', _openHistory),
+                      if (_history == null && _hasTmuxHistory) _icon(_readingHistory ? Icons.hourglass_empty : Icons.history, 'Архив / история', _openHistory),
                       const Spacer(),
                       if (_ready && _hasTmuxHistory) _icon(Icons.terminal, 'Интерактивный терминал (PTY)', () => _showLive(raw: true)),
-                      _icon(Icons.vertical_align_bottom, 'Вернуться к текущему выводу', _live),
+                      _icon(Icons.vertical_align_bottom, 'Вернуться к текущему выводу', _jumpToEnd),
                     ])),
                     _toolbar(terminal),
                     if (_floating)

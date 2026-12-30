@@ -1,4 +1,6 @@
 import '../scroll/history_page.dart';
+import '../scroll/session_archive.dart';
+import 'scroll_diag.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File, Platform;
@@ -155,7 +157,18 @@ class BackgroundSession {
   }) : downloadStorage = downloadStorage ?? DownloadStorage(),
        knownHosts = knownHosts ?? KnownHosts.instance;
 
+  ScrollSessionArchive? _archive;
+
   Future<void> connect() async {
+    if (Platform.isAndroid && kind == TabKind.terminal && tmuxSession != null && _archive == null) {
+      _archive = ScrollSessionArchive(
+        ScrollSessionArchive.location(displayName, tmuxSession!),
+        onError: () {
+          ScrollDiag.event('SCROLL_ARCHIVE_WRITE_ERROR');
+          _sendStatus('Не удалось записать архив Свитка.');
+        },
+      )..resize(_width, _height);
+    }
     switch (connectionType) {
       case ConnectionType.iroh:
       case ConnectionType.ssh:
@@ -740,6 +753,7 @@ class BackgroundSession {
   void _flushStdout() {
     _stdoutFlushTimer = null;
     final bytes = _stdoutBuffer.takeBytes();
+    _archive?.add(bytes);
     replayBuffer.write(bytes);
     _forwardOutput(bytes);
   }
@@ -747,6 +761,7 @@ class BackgroundSession {
   void _flushStderr() {
     _stderrFlushTimer = null;
     final bytes = _stderrBuffer.takeBytes();
+    _archive?.add(bytes);
     replayBuffer.write(bytes);
     _forwardOutput(bytes);
   }
@@ -881,6 +896,7 @@ class BackgroundSession {
   void handleResize(int width, int height) {
     _width = width;
     _height = height;
+    _archive?.resize(width, height);
     if (connectionType == ConnectionType.local) {
       _pty?.resize(height, width);
     } else {
@@ -928,6 +944,9 @@ class BackgroundSession {
     _client = null;
     _stdoutFlushTimer?.cancel();
     _stderrFlushTimer?.cancel();
+    if (_stdoutBuffer.length > 0) _flushStdout();
+    if (_stderrBuffer.length > 0) _flushStderr();
+    _archive?.flush();
     _authCompleter?.complete('');
     _authCompleter = null;
     for (final pending in _pendingAuthPrompts) {
@@ -962,6 +981,11 @@ class BackgroundSession {
     state = SessionState.disconnected;
     _stdoutFlushTimer?.cancel();
     _stderrFlushTimer?.cancel();
+    if (_stdoutBuffer.length > 0) _flushStdout();
+    if (_stderrBuffer.length > 0) _flushStderr();
+    final archive = _archive;
+    _archive = null;
+    final archiveClose = archive?.close();
     _ptyOutputSubscription?.cancel();
     _ptyOutputSubscription = null;
     _pty?.kill();
@@ -990,6 +1014,7 @@ class BackgroundSession {
       pending.completer.complete('');
     }
     _pendingAuthPrompts.clear();
+    if (archiveClose != null) await archiveClose;
     onSessionEnded?.call();
   }
 }

@@ -3,7 +3,7 @@ name: Test
 on:
   workflow_call:
   push:
-    branches: [master, integration/scroll-next, integration/scroll-modular-next, module/connection/pairing-reg-01, fix/scroll-history-reg-01, fix/scroll-live-01, fix/scroll-render-01, fix/scroll-render-02, fix/scroll-live-history-02]
+    branches: [master, integration/scroll-next, integration/scroll-modular-next, module/connection/pairing-reg-01, fix/scroll-history-reg-01, fix/scroll-live-01, fix/scroll-render-01, fix/scroll-render-02, fix/scroll-live-history-02, fix/scroll-live-archive-03]
   pull_request:
     branches: [master]
 
@@ -162,3 +162,4 @@ jobs:
 
       - name: Run integration tests (ZMODEM IPC)
         run: xvfb-run flutter test integration_test/zmodem_ipc_test.dart -d linux
+
