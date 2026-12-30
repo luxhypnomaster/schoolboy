@@ -845,7 +845,7 @@ class BackgroundSession {
     try {
       String command;
       if (start == null) {
-        command = "tmux capture-pane -p -e -J -S -${recent ? historyPageSize : 10000} -t '=$target:'";
+        command = historyCaptureCommand(target, recent: recent);
       } else {
         if (end == null) {
           final old = _historyBuffer;

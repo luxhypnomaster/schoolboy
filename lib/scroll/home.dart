@@ -953,11 +953,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       return;
     }
     _historyEpoch++;
-    _liveHistory.reset();
     setState(() {
       _ready = false;
       _connecting = false;
-      _history = null;
       _readingHistory = false;
     });
     _stable?.cancel();
@@ -1001,9 +999,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         );
       }
       _historyEpoch++;
-      _liveHistory.reset();
       setState(() {
-        _history = null;
         _readingHistory = false;
         _ready = false;
         _connecting = false;
@@ -1702,7 +1698,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         tab == _terminalTab.currentState && identical(live, _liveTerminal) &&
         _viewport.currentState?.canRefreshLive == true;
     if (!Platform.isAndroid || tab == null || live == null || tab.historyBusy ||
-        !canApply() || !_hasTmuxHistory) return;
+        !canApply() || !_hasTmuxHistory) {
+      return;
+    }
     if (await _liveHistory.refresh(
       live, () => tab.captureHistory(recent: true), canApply,
     ) && canApply()) {
@@ -1743,7 +1741,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Widget _chrome(Terminal? terminal) {
     _liveTerminal = terminal;
-    final mirror = _ready && !_rawLive && _hasTmuxHistory ? _liveHistory.terminal : null;
+    final mirror = !_rawLive && _session != null && _hasTmuxHistory ? _liveHistory.terminal : null;
     final showStrip = widget.overlay && _floating && !_expanded && _menuDepth == 0;
     final hidePanel = showStrip;
     if (widget.overlay && !hidePanel && _menuDepth == 0) {
@@ -1810,7 +1808,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                           Expanded(
                             child: Text(
                               _history == null
-                                  ? '$_agentName · $_status${mirror != null ? ' · Live' : ''}'
+                                  ? '$_agentName · $_status${mirror != null ? (_ready ? ' · Live' : ' · tmux') : ''}'
                                   : '$_agentName · История tmux',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,

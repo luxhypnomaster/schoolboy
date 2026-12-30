@@ -31,7 +31,9 @@ class ScrollLiveHistory {
     try {
       final text = await capture();
       if (generation != _generation || !canApply() ||
-          text.isEmpty || text == _lastCapture) return false;
+          text.isEmpty || text == _lastCapture) {
+        return false;
+      }
       final snapshot = Terminal(maxLines: 32768);
       snapshot.resize(live.viewWidth, live.viewHeight);
       snapshot.write(ScrollAnsiPalette().push(scrollHistoryAnsi(text)));

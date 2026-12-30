@@ -14,3 +14,10 @@ String historyPageCommand(String buffer, int start, int? end) {
 int historyLineCount(String text) =>
     text.isEmpty ? 0 : '\n'.allMatches(text).length +
         (text.endsWith('\n') ? 0 : 1);
+
+String historyCaptureCommand(String target, {required bool recent}) {
+  if (!RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(target)) {
+    throw ArgumentError('invalid tmux target');
+  }
+  return "tmux capture-pane -p -e -J -S -${recent ? historyPageSize : 10000} -t '=$target:'";
+}
