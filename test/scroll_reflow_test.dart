@@ -35,7 +35,8 @@ void main() {
       await tester.pumpAndSettle();
 
       int colorOfZ() {
-        for (final row in terminal.buffer.lines) {
+        for (var index = 0; index < terminal.buffer.height; index++) {
+          final row = terminal.buffer.lines[index];
           for (var i = 0; i < row.length; i++) {
             if (row.getCodePoint(i) == 90) return row.getForeground(i);
           }

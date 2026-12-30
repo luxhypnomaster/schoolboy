@@ -16,7 +16,10 @@ Draft/input always uses the original session. Late results, overlapping
 requests, active touches/selection and manual scroll away from the bottom
 must not replace the displayed history. Returning to the bottom resumes
 refresh. A failed refresh retains the last projection. Snapshot resize
-forwards dimensions to the existing PTY, not input.
+reflows locally, independently of PTY dimensions. The interactive PTY view
+reconciles its cell geometry once pinch ends, retaining remote redraw and
+mouse coordinate semantics. xterm caches viewport size when autoResize is
+off, so merely turning it back on does not resize the underlying terminal.
 
 Recent capture requests 2000 retained pane rows plus the visible pane
 rather than 200. This is a bounded snapshot, not an append to PTY replay;
