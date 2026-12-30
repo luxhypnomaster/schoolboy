@@ -272,6 +272,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _frameQueued = false;
       if (!mounted) return;
+      _syncViewport();
       if (selecting && !_valid()) {
         clearSelection();
         widget.onNotice(
@@ -282,6 +283,28 @@ class ScrollTerminalState extends State<ScrollTerminal> {
       _repaintMarkers();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  // xterm caches viewport size even with autoResize off; enabling it again
+  // after a pinch does not resize unless the measured cells change.
+  void _syncViewport() {
+    if (!widget.resize || !_scroll.hasClients ||
+        !_scroll.position.hasContentDimensions) {
+      return;
+    }
+    final render = _view.currentState?.renderTerminal;
+    if (render == null || !render.attached || !render.hasSize) return;
+    final cell = render.cellSize;
+    if (cell.width <= 0 || cell.height <= 0) return;
+    final width = render.size.width ~/ cell.width;
+    final height = _scroll.position.viewportDimension ~/ cell.height;
+    if (width < 2 || height < 1 ||
+        (width == _terminal.viewWidth && height == _terminal.viewHeight)) {
+      return;
+    }
+    _terminal.resize(width, height, cell.width.round(), cell.height.round());
+    render.markNeedsLayout();
+    _scheduleRefresh();
   }
 
   void _repaintMarkers() => _repaint.value++;

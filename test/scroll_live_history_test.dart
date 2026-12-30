@@ -22,8 +22,11 @@ void main() {
     expect(await history.refresh(live, () async => capture(1), () => true), isFalse);
     expect(live.buffer.getText(), contains('PTY stays intact'));
     history.terminal!.resize(100, 30);
-    expect(live.viewWidth, 100);
-    expect(live.viewHeight, 30);
+    expect(live.viewWidth, 80);
+    expect(live.viewHeight, 24);
+    expect(await history.refresh(live, () async => capture(2), () => true), isTrue);
+    expect(history.terminal!.viewWidth, 100);
+    expect(history.terminal!.viewHeight, 30);
   });
 
   test('late, concurrent, browsing and failed captures preserve state', () async {

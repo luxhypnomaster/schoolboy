@@ -1840,7 +1840,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                     key: _viewport,
                                     terminal: _history ?? mirror ?? terminal,
                                     resize:
-                                        _history == null && !hidePanel && _menuDepth == 0 && !_gesturing && !_zooming,
+                                        !hidePanel && _menuDepth == 0 && !_gesturing &&
+                                        (!_zooming || _history != null || mirror != null),
                                     fontSize: _prefs.fontSize,
                                     onAlternateHistory: _history == null && _hasTmuxHistory ? _openHistory : null,
                                     onOlder: _history != null ? _olderHistory : null,

@@ -35,14 +35,10 @@ class ScrollLiveHistory {
         return false;
       }
       final snapshot = Terminal(maxLines: 32768);
-      snapshot.resize(live.viewWidth, live.viewHeight);
+      // Read-only captures reflow locally; only the interactive view sizes PTY.
+      final previous = terminal ?? live;
+      snapshot.resize(previous.viewWidth, previous.viewHeight);
       snapshot.write(ScrollAnsiPalette().push(scrollHistoryAnsi(text)));
-      // Resizing the read-only projection must keep the actual PTY sized.
-      snapshot.onResize = (width, height, pixelWidth, pixelHeight) {
-        if (live.viewWidth != width || live.viewHeight != height) {
-          live.resize(width, height, pixelWidth, pixelHeight);
-        }
-      };
       terminal = snapshot;
       _lastCapture = text;
       return true;
