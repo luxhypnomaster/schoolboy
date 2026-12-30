@@ -55,6 +55,7 @@ class ScrollTerminalState extends State<ScrollTerminal> {
   bool _frameQueued = false;
   bool _follow = true;
   bool get followingLive => _follow && !selecting;
+  bool get canRefreshLive => followingLive && _fingers.isEmpty;
   final _fingers = <int, Offset>{};
   double? _initialDistance;
   double _initialFont = 13;

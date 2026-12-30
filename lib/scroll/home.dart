@@ -26,6 +26,7 @@ import 'ansi_palette.dart';
 import 'edge_handle.dart';
 import 'history.dart';
 import 'history_page.dart';
+import 'live_history.dart';
 import 'preferences.dart';
 import 'terminal_view.dart';
 import 'text_buffer.dart';
@@ -48,6 +49,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   final _viewport = GlobalKey<ScrollTerminalState>();
   var _terminalTab = GlobalKey<TerminalTabState>();
   Terminal? _history;
+  final _liveHistory = ScrollLiveHistory();
+  Timer? _outputPoll;
+  bool _rawLive = false;
   int _historyStart = -2000;
   bool _historyAtStart = false;
   bool _sendingDraft = false;
@@ -203,7 +207,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       if (mounted && _floating && _menuDepth == 0 && _qrWaiting == null) await _setExpanded(true);
     } else if (widget.overlay && message['scroll'] == 'release') {
       if (!mounted) return;
-      setState(() { _session = null; _ready = false; });
+      _historyEpoch++;
+      _liveHistory.reset();
+      setState(() { _session = null; _ready = false; _history = null; _readingHistory = false; });
       await WidgetsBinding.instance.endOfFrame;
       _overlayOwnsPreferences = false;
       if (_preferences != null) await _prefs.save();
@@ -509,6 +515,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _retry?.cancel();
     _stable?.cancel();
     _resizeTimer?.cancel();
+    _outputPoll?.cancel();
+    _liveHistory.reset();
     _draft.dispose();
     ScrollAndroid.listen((_) async => null);
     super.dispose();
@@ -665,6 +673,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _gesturing = false;
     });
     await _resize();
+    if (expanded) unawaited(_pollCurrentOutput());
     if (expanded && widget.overlay && ScrollDiag.enabled && Platform.isAndroid) {
       unawaited(_recordConnectionsControl());
     }
@@ -883,7 +892,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _retries = 0;
     }
     _historyEpoch++;
+    _liveHistory.reset();
     setState(() {
+      _rawLive = false;
       _session = session;
       _readingHistory = false;
       _history = null;
@@ -920,6 +931,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     });
     _save();
     ScrollDiag.event('HOME_READY_STATE');
+    _outputPoll ??= Timer.periodic(const Duration(seconds: 2), (_) {
+      unawaited(_pollCurrentOutput());
+    });
+    unawaited(_pollCurrentOutput());
     _stable?.cancel();
     _stable = Timer(const Duration(seconds: 30), () => _retries = 0);
     final list = await ConnectionStorage.instance.list();
@@ -937,9 +952,13 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         _prefs.disconnected) {
       return;
     }
+    _historyEpoch++;
+    _liveHistory.reset();
     setState(() {
       _ready = false;
       _connecting = false;
+      _history = null;
+      _readingHistory = false;
     });
     _stable?.cancel();
     _notice(reason);
@@ -981,7 +1000,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           DisconnectCommand(sessionId: active.sessionId).encode(),
         );
       }
+      _historyEpoch++;
+      _liveHistory.reset();
       setState(() {
+        _history = null;
+        _readingHistory = false;
         _ready = false;
         _connecting = false;
         _retry = null;
@@ -1669,13 +1692,39 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     return snapshot;
   }
 
-  void _live() {
+  Future<void> _pollCurrentOutput() async {
+    final tab = _terminalTab.currentState;
+    final live = _liveTerminal;
+    final epoch = _historyEpoch;
+    bool canApply() => mounted && _ready && _expanded && _menuDepth == 0 &&
+        !_rawLive && _history == null && !_readingHistory && !_selecting &&
+        !_gesturing && !_zooming && epoch == _historyEpoch &&
+        tab == _terminalTab.currentState && identical(live, _liveTerminal) &&
+        _viewport.currentState?.canRefreshLive == true;
+    if (!Platform.isAndroid || tab == null || live == null || tab.historyBusy ||
+        !canApply() || !_hasTmuxHistory) return;
+    if (await _liveHistory.refresh(
+      live, () => tab.captureHistory(recent: true), canApply,
+    ) && canApply()) {
+      ScrollDiag.event('SCROLL_LIVE_HISTORY_LINES', _liveHistory.lineCount);
+      setState(() {});
+    }
+  }
+
+  void _live() => _showLive(raw: false);
+
+  void _showLive({required bool raw}) {
     _viewport.currentState?.clearSelection();
     final epoch = ++_historyEpoch;
-    setState(() { _history = null; _readingHistory = false; });
+    setState(() {
+      _history = null;
+      _readingHistory = false;
+      _rawLive = raw;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || epoch != _historyEpoch || _history != null) return;
       _viewport.currentState?.toLive();
+      if (!raw) unawaited(_pollCurrentOutput());
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -1694,6 +1743,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Widget _chrome(Terminal? terminal) {
     _liveTerminal = terminal;
+    final mirror = _ready && !_rawLive && _hasTmuxHistory ? _liveHistory.terminal : null;
     final showStrip = widget.overlay && _floating && !_expanded && _menuDepth == 0;
     final hidePanel = showStrip;
     if (widget.overlay && !hidePanel && _menuDepth == 0) {
@@ -1760,7 +1810,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                           Expanded(
                             child: Text(
                               _history == null
-                                  ? '$_agentName · $_status'
+                                  ? '$_agentName · $_status${mirror != null ? ' · Live' : ''}'
                                   : '$_agentName · История tmux',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1790,7 +1840,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                                 if (terminal != null)
                                   ScrollTerminal(
                                     key: _viewport,
-                                    terminal: _history ?? terminal,
+                                    terminal: _history ?? mirror ?? terminal,
                                     resize:
                                         _history == null && !hidePanel && _menuDepth == 0 && !_gesturing && !_zooming,
                                     fontSize: _prefs.fontSize,
@@ -1866,6 +1916,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                     if (terminal != null) SizedBox(height: 20, child: Row(children: [
                       if (_ready && _history == null && _hasTmuxHistory) _icon(_readingHistory ? Icons.hourglass_empty : Icons.history, 'История tmux', _openHistory),
                       const Spacer(),
+                      if (_ready && _hasTmuxHistory) _icon(Icons.terminal, 'Интерактивный терминал (PTY)', () => _showLive(raw: true)),
                       _icon(Icons.vertical_align_bottom, 'Вернуться к текущему выводу', _live),
                     ])),
                     _toolbar(terminal),

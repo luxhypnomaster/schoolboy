@@ -33,5 +33,8 @@ void main() {
     await tester.pump();
     expect(controller.offset, controller.position.maxScrollExtent);
     expect(key.currentState!.followingLive, isTrue);
+    terminal.write('another line\r\n');
+    await tester.pump();
+    expect(controller.offset, controller.position.maxScrollExtent);
   });
 }
