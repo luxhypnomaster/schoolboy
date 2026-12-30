@@ -22,6 +22,8 @@ wait_event() {
   done
   printf 'Missing Android event %s (%s)\n' "$event" "$count" >&2
   journal | tail -100 >&2
+  adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' >&2 || true
+  adb shell dumpsys input | grep -E 'recents_animation_input_consumer|Application Not Responding' >&2 || true
   adb shell dumpsys window windows | grep -A 30 -B 4 "$app" | tail -120 >&2 || true
   adb shell dumpsys input | grep -A 10 -B 4 "$app" | tail -100 >&2 || true
   return 1
@@ -53,6 +55,9 @@ adb shell rm -f /sdcard/Download/SKL-DIAG.txt
 adb shell pm grant "$app" android.permission.CAMERA
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 adb shell wm dismiss-keyguard
+# Keep a normal Activity behind the overlay instead of Launcher3's recents
+# transition: the latter can intercept input even after overlay layout completes.
+adb shell am start -W -a android.settings.SETTINGS
 adb shell am start -W -n "$launcher"
 wait_event OVERLAY_ACTIVATED 1
 adb shell am start -W -n "$launcher"
@@ -60,6 +65,24 @@ adb shell am start -W -n "$launcher"
 # have its compact geometry while the Flutter layout already expanded.
 wait_event CONNECTIONS_CONTROL_X_PX 1
 wait_event CONNECTIONS_CONTROL_Y_PX 1
+# Window geometry is not proof of input readiness. Wait until the background
+# Activity owns focus again for consecutive samples.
+adb shell am start -W -a android.settings.SETTINGS
+stable=0
+for _ in {1..20}; do
+  if adb shell dumpsys window | awk '/mCurrentFocus=.*com.android.settings/ {found=1} END {exit !found}'; then
+    stable=$((stable + 1))
+    if [[ $stable -ge 2 ]]; then break; fi
+  else
+    stable=0
+  fi
+  sleep 1
+done
+if [[ $stable -lt 2 ]]; then
+  printf '%s\n' 'Emulator background Activity did not settle before overlay tap' >&2
+  adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' >&2 || true
+  exit 1
+fi
 read -r width height < <(adb shell wm size | tail -1 | awk -F ': ' '{print $NF}' | tr 'x\r' '  ')
 connections_x=$(event_value CONNECTIONS_CONTROL_X_PX)
 connections_y=$(event_value CONNECTIONS_CONTROL_Y_PX)
@@ -67,6 +90,7 @@ test "$connections_x" -ge 0
 test "$connections_x" -lt "$width"
 test "$connections_y" -ge 0
 test "$connections_y" -lt "$height"
+adb shell dumpsys input | grep -E "name=.*$app|recents_animation_input_consumer|Application Not Responding" || true
 printf 'Tap connections at measured screen coordinates (%s, %s)\n' "$connections_x" "$connections_y"
 adb shell input tap "$connections_x" "$connections_y"
 wait_event CONNECTIONS_OPEN_REQUEST 1
