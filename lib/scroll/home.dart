@@ -151,10 +151,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   bool _launchInProgress = false;
+  String? _connectionStarted;
 
   Future<void> _launchOverlay() async {
     if (_launchInProgress || _scannerRunning) return;
-    _launchInProgress = true;
+    setState(() => _launchInProgress = true);
     var claimed = false;
     try {
     claimed = await ScrollAndroid.claimLaunch();
@@ -162,23 +163,60 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _preferences = await ScrollPreferences.load();
     if (!mounted) return;
     if (await FlutterOverlayWindow.isActive()) {
-      await _sendOverlay({'scroll': 'showExisting'});
-      await ScrollAndroid.background();
-      return;
+      try {
+        await _awaitOverlay('showExisting');
+        await _completeLaunch();
+        return;
+      } catch (_) {
+        // A running native service is not proof that its Dart UI is alive.
+        await ScrollAndroid.hide();
+        await ScrollAndroid.waitUntilClosed();
+      }
     }
-    try {
-      await ensureScrollServiceStarted(activityAttached: true);
-      if (!mounted) return;
-      // Native emergency close can leave the Activity's cached flag stale.
-      setState(() => _floating = false);
-      await _showFloating(request: true);
+    // A cached engine from a previously closed window must not be reused.
+    setState(() => _floating = false);
+    await _showFloating(request: true);
     } catch (error) {
-      if (mounted) _notice('Не удалось запустить SSH-сервис: $error');
-    }
+      if (mounted) _notice('Не удалось запустить Свиток: $error');
     } finally {
       try { if (claimed) await ScrollAndroid.releaseLaunch(); }
-      finally { _launchInProgress = false; }
+      finally { if (mounted) setState(() => _launchInProgress = false); }
     }
+  }
+
+  Future<void> _awaitOverlay(String action) async {
+    final waiting = _overlayActivated = Completer<void>();
+    final transaction = _handoffId = DateTime.now().microsecondsSinceEpoch.toString();
+    final message = {'scroll': action, 'transaction': transaction};
+    Future<void> send() async {
+      try { await _sendOverlay(message); } catch (_) {}
+    }
+    final retry = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!waiting.isCompleted) unawaited(send());
+    });
+    try {
+      unawaited(send());
+      await waiting.future.timeout(const Duration(seconds: 8));
+    } finally {
+      retry.cancel();
+      _overlayActivated = null;
+    }
+  }
+
+  Future<void> _completeLaunch() async {
+    // Start the foreground service while Android still has a visible Activity.
+    // No remote connection is requested until the Activity is in the background.
+    await ScrollAndroid.showExitNotification();
+    try {
+      await ensureScrollServiceStarted(activityAttached: true);
+    } catch (error) {
+      ScrollDiag.event('SERVICE_START_FAILED');
+    }
+    if (!mounted) return;
+    await ScrollAndroid.showExitNotification();
+    await ScrollAndroid.backgroundForLaunch();
+    ScrollDiag.event('OVERLAY_ACTIVITY_BACKGROUNDED');
+    await _sendOverlay({'scroll': 'startConnection', 'transaction': _handoffId});
   }
 
   Future<void> _openMenuWindow() async {
@@ -219,7 +257,15 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (message is! Map) return;
     final transaction = message['transaction'];
     if (widget.overlay && message['scroll'] == 'showExisting') {
-      if (mounted && _floating && _menuDepth == 0 && _qrWaiting == null) await _setExpanded(true);
+      if (mounted && _floating) {
+        if (_menuDepth == 0 && _qrWaiting == null) {
+          await ScrollAndroid.visible(true);
+          await ScrollAndroid.focus(false);
+          await _setExpanded(true);
+        }
+        if (transaction is String) _activationDone = transaction;
+        await _sendOverlay({'scroll': 'activated', 'transaction': transaction});
+      }
     } else if (widget.overlay && message['scroll'] == 'release') {
       if (!mounted) return;
       _historyEpoch++;
@@ -243,23 +289,38 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _activationInFlight = transaction;
       try {
       _overlayOwnsPreferences = true;
+      final preferences = await ScrollPreferences.load();
+      if (!mounted) return;
+      setState(() {
+        _preferences = preferences;
+        _floating = true;
+        _expanded = false;
+        _width = .045;
+      });
+      await ScrollAndroid.visible(true);
+      await ScrollAndroid.focus(false);
+      await _resize();
+      await WidgetsBinding.instance.endOfFrame;
+      _activationDone = transaction;
+      await _sendOverlay({'scroll': 'activated', 'transaction': transaction});
+      } finally { _activationInFlight = null; }
+    } else if (widget.overlay && message['scroll'] == 'startConnection') {
+      if (transaction is! String || transaction != _activationDone || _connectionStarted == transaction) return;
+      _connectionStarted = transaction;
+      // Reopening an already attached overlay must not replace its session.
+      if (_session != null || _backgroundProfile != null) return;
       FlutterForegroundTask.initCommunicationPort();
       await _initialize();
-      if (!mounted) return;
-      if (_session != null) {
+      if (mounted && _session != null) {
         await WidgetsBinding.instance.endOfFrame;
         final terminal = _terminalTab.currentState;
         if (terminal == null) ScrollDiag.event('ACTIVATION_TERMINAL_MISSING');
         try {
           if (terminal != null) await terminal.ownershipConfirmed.timeout(const Duration(seconds: 3));
-          _overlayOwnsPreferences = true;
         } on TimeoutException {
           _notice('SSH-сервис не подтвердил управление.');
         }
       }
-      _activationDone = transaction;
-      await _sendOverlay({'scroll': 'activated', 'transaction': transaction});
-      } finally { _activationInFlight = null; }
     } else if (!widget.overlay && (message['scroll'] == 'scanQr' || message['scroll'] == 'bootstrapService')) {
       final request = message['request'];
       if (request is! String) return;
@@ -579,6 +640,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       await _prefs.save();
       if (!mounted) return;
       _layoutScreenHeight = MediaQuery.sizeOf(context).height;
+      await ScrollAndroid.waitUntilClosed();
+      await ScrollAndroid.resetInactiveOverlay();
       await ScrollAndroid.window(width: .045, height: _prefs.height, edgeY: _prefs.edgeY, edgeAnchor: true, allowCreate: true);
       if (!mounted) return;
       setState(() {
@@ -588,30 +651,14 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       });
       // Dispose the Activity terminal before the overlay attaches to the session.
       await WidgetsBinding.instance.endOfFrame;
-      final waiting = _overlayActivated = Completer<void>();
-      _handoffId = DateTime.now().microsecondsSinceEpoch.toString();
-      final activation = {'scroll': 'activate', 'transaction': _handoffId};
-      final retry = Timer.periodic(const Duration(milliseconds: 500), (_) {
-        if (!waiting.isCompleted) unawaited(_sendOverlay(activation));
-      });
-      try {
-        unawaited(_sendOverlay(activation));
-        try {
-          await waiting.future.timeout(const Duration(seconds: 12));
-        } on TimeoutException {
-          ScrollDiag.event('ACTIVATION_ACK_TIMEOUT');
-          if (mounted) _notice('Подтверждение шторки не получено.');
-          return;
-        }
-      } finally {
-        retry.cancel();
-      }
-      await ScrollAndroid.background();
+      await _awaitOverlay('activate');
+      await _completeLaunch();
     } catch (error) {
       if (mounted) setState(() { _floating = false; _expanded = false; });
       FlutterForegroundTask.initCommunicationPort();
       ScrollDiag.event('ACTIVATION_FAILURE');
       try { await ScrollAndroid.hide().timeout(const Duration(seconds: 2)); } catch (_) {}
+      try { await ScrollAndroid.cancelExitNotification(); } catch (_) {}
       if (!mounted) return;
       _notice('Плавающее окно недоступно: $error');
     } finally {
@@ -1982,7 +2029,18 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (!widget.overlay) {
-      return const Scaffold(backgroundColor: Colors.transparent, body: SizedBox.shrink());
+      // Never leave an invisible Activity intercepting taps if startup fails.
+      return Scaffold(
+        backgroundColor: const Color(0xff101817),
+        body: Center(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_noticeText ?? 'Запуск Свитка…'),
+            TextButton(onPressed: _launchInProgress ? null : _launchOverlay, child: const Text('Повторить')),
+            TextButton(onPressed: ScrollAndroid.exitApplication, child: const Text('Выход')),
+          ],
+        )),
+      );
     }
     if (_preferences == null) {
       return Scaffold(backgroundColor: widget.overlay ? Colors.transparent : null, body: widget.overlay ? const SizedBox.shrink() : const Center(child: CircularProgressIndicator()));

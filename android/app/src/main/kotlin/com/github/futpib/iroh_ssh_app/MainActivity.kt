@@ -11,6 +11,9 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.embedding.engine.FlutterEngineGroup
+import io.flutter.FlutterInjector
+import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.BasicMessageChannel
 import io.flutter.plugin.common.JSONMessageCodec
 import io.flutter.plugin.common.MethodChannel
@@ -31,7 +34,21 @@ class MainActivity : FlutterFragmentActivity() {
         internal fun hasActivity(): Boolean =
             activeActivity?.let { !it.isFinishing && !it.isDestroyed } == true
         internal fun restoreOverlayMessenger() {
-            activeActivity?.overlayMessenger?.let { WindowSetup.getInstance().setMessenger(it) }
+            activeActivity?.overlayMessenger?.let { messenger ->
+                WindowSetup.getInstance().setMessenger(messenger)
+                // The pinned plugin clears the shared handler when another
+                // engine detaches. Rebind the actual Activity-to-overlay relay.
+                messenger.setMessageHandler { message, reply ->
+                    val engine = FlutterEngineCache.getInstance().get("myCachedEngine")
+                    if (engine == null) reply.reply(null)
+                    else BasicMessageChannel<Any>(engine.dartExecutor, OVERLAY_MESSAGE_CHANNEL,
+                        JSONMessageCodec.INSTANCE).send(message, reply)
+                }
+            }
+        }
+        internal fun finishOverlayActivity() {
+            cancelOverlayOperation()
+            activeActivity?.finishAndRemoveTask()
         }
         fun cancelOverlayOperation() {
             pendingPreparation?.error("overlay_closed", "Свиток закрыт.", null)
@@ -114,6 +131,39 @@ class MainActivity : FlutterFragmentActivity() {
     private var scrollChannel: MethodChannel? = null
     private var overlayMessenger: BasicMessageChannel<Any>? = null
 
+    private fun registerOverlayActivityChannel() {
+        val overlayEngine = FlutterEngineCache.getInstance().get("myCachedEngine")
+        if (overlayEngine != null) {
+            val context = applicationContext
+            MethodChannel(overlayEngine.dartExecutor, "schoolboy/overlay_activity")
+                .setMethodCallHandler { call, result ->
+                    when (call.method) {
+                        "prepareActivity" -> prepareActivity(context, result)
+                        "finishActivity" -> {
+                            OverlayExitReceiver.cancel(context)
+                            finishOverlayActivity()
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                }
+        }
+    }
+
+    private fun resetInactiveOverlay() {
+        check(!OverlayService.isRunning) { "Overlay still running" }
+        val cache = FlutterEngineCache.getInstance()
+        val previous = cache.get("myCachedEngine")
+        cache.remove("myCachedEngine")
+        previous?.destroy()
+        val entry = DartExecutor.DartEntrypoint(
+            FlutterInjector.instance().flutterLoader().findAppBundlePath(), "overlayMain")
+        cache.put("myCachedEngine",
+            FlutterEngineGroup(applicationContext).createAndRunEngine(applicationContext, entry))
+        restoreOverlayMessenger()
+        registerOverlayActivityChannel()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -130,21 +180,7 @@ class MainActivity : FlutterFragmentActivity() {
         // The overlay engine also registers the pinned plugin. Point its shared
         // reply channel at the Activity after both engines have registered.
         restoreOverlayMessenger()
-        val overlayEngine = FlutterEngineCache.getInstance().get("myCachedEngine")
-        if (overlayEngine != null) {
-            val context = applicationContext
-            MethodChannel(overlayEngine.dartExecutor, "schoolboy/overlay_activity")
-                .setMethodCallHandler { call, result ->
-                    when (call.method) {
-                        "prepareActivity" -> prepareActivity(context, result)
-                        "finishActivity" -> {
-                            activeActivity?.finishAndRemoveTask()
-                            result.success(null)
-                        }
-                        else -> result.notImplemented()
-                    }
-                }
-        }
+        registerOverlayActivityChannel()
         scrollFiles = ScrollFiles(this, channel).also { it.receive(intent) }
         channel.setMethodCallHandler { call, result ->
             try {
@@ -167,6 +203,10 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                     }
                     "releaseLaunch" -> { if (launchOwner === this) launchOwner = null; result.success(true) }
+                    "resetInactiveOverlay" -> { resetInactiveOverlay(); result.success(null) }
+                    "showExitNotification" -> { OverlayExitReceiver.show(this); result.success(null) }
+                    "cancelExitNotification" -> { OverlayExitReceiver.cancel(this); result.success(null) }
+                    "exitApplication" -> { OverlayExitReceiver.exit(this); result.success(null) }
                     "import" -> withVisibleActivity(result) { checkNotNull(scrollFiles).importFile(result) }
                     "export" -> withVisibleActivity(result) { checkNotNull(scrollFiles).exportFile(
                         checkNotNull(call.argument<String>("path")),
@@ -206,5 +246,6 @@ class MainActivity : FlutterFragmentActivity() {
         scrollChannel?.setMethodCallHandler(null)
         scrollFiles?.close()
         super.onDestroy()
+        restoreOverlayMessenger()
     }
 }
