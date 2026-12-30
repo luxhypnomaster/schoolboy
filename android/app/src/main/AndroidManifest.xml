@@ -12,6 +12,7 @@
     <application
         android:label="Свиток"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <meta-data android:name="iroh.update.scanner" android:value="${updateScanner}" />

@@ -9,6 +9,7 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'clipboard.dart';
 import 'overlay_message.dart';
+import 'overlay_menu_back.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xterm/xterm.dart';
 
@@ -126,6 +127,16 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     ScrollAndroid.listen(_onAndroid);
+    if (widget.overlay) {
+      OverlayMenuBack.listen(() async {
+        if (!mounted) return false;
+        return OverlayMenuBack.pop(
+          Navigator.maybeOf(context),
+          menuActive: _menuDepth > 0 && _floating,
+          activityHandoff: _qrWaiting != null,
+        );
+      });
+    }
     _overlayMessages = FlutterOverlayWindow.overlayListener.listen(_onOverlayMessage);
     if (widget.overlay) {
       final display = WidgetsBinding.instance.platformDispatcher.views.first.display;
@@ -177,6 +188,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       try {
         await ScrollAndroid.window(width: 1, height: 1, edgeY: _prefs.edgeY, edgeAnchor: false, serviceMenu: true);
         await ScrollAndroid.focus(true);
+        await OverlayMenuBack.setEnabled(true);
       } catch (_) {
         _menuDepth--;
         if (mounted) setState(() {});
@@ -190,7 +202,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (!widget.overlay || _menuDepth == 0) return;
     if (--_menuDepth == 0) {
       if (mounted) setState(() {});
-      try { await ScrollAndroid.focus(false); } finally { await _resize(); }
+      try {
+        await OverlayMenuBack.setEnabled(false);
+        await ScrollAndroid.focus(false);
+      } finally { await _resize(); }
     }
   }
 
@@ -519,6 +534,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _liveHistory.reset();
     _draft.dispose();
     ScrollAndroid.listen((_) async => null);
+    if (widget.overlay) {
+      OverlayMenuBack.stopListening();
+      unawaited(OverlayMenuBack.setEnabled(false));
+    }
     super.dispose();
   }
 
@@ -755,6 +774,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     final opened = _qrOpened = Completer<void>();
     final request = _qrRequest = DateTime.now().microsecondsSinceEpoch.toString();
     try {
+      await OverlayMenuBack.setEnabled(false);
       await ScrollAndroid.focus(false).timeout(const Duration(seconds: 5));
       if (!mounted || !_floating) return null;
       await ScrollAndroid.prepareActivity().timeout(const Duration(seconds: 9));
@@ -779,6 +799,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           if (mounted && _floating) await ScrollAndroid.visible(true).timeout(const Duration(seconds: 5));
           if (mounted && _floating && _menuDepth > 0) {
             await ScrollAndroid.focus(true).timeout(const Duration(seconds: 5));
+            await OverlayMenuBack.setEnabled(true);
           }
         }
       } catch (_) {
@@ -792,13 +813,13 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _connections() async {
-    if (_profileRoute || _backgroundProfile != null || !mounted) return;
+  Future<bool> _connections() async {
+    if (_profileRoute || _backgroundProfile != null || !mounted) return false;
     _profileRoute = true;
     ScrollDiag.event('CONNECTIONS_OPEN_REQUEST');
     try {
       await _openMenuWindow();
-      if (!mounted) return;
+      if (!mounted) return false;
       ScrollDiag.event('CONNECTIONS_ROUTE_PUSH');
       final result = await Navigator.of(context).push<SshSessionInfo>(
         MaterialPageRoute(
@@ -812,7 +833,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           ),
         ),
       );
-      if (!mounted) return;
+      if (!mounted) return false;
       if (result != null &&
           (result.kind == TabKind.files ||
               result.connectionType == ConnectionType.local)) {
@@ -823,7 +844,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         );
       } else if (result != null && result.sessionId != _session?.sessionId) {
         final profiles = await ConnectionStorage.instance.list();
-        if (!mounted) return;
+        if (!mounted) return false;
         if (result.pendingProfile == null) {
           _profile = profiles
               .where((item) => item.target == result.displayName)
@@ -835,8 +856,9 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           _profile = null;
         }
         _accept(result, switchProfile: true);
-        return;
+        return true;
       }
+      return result != null;
     } finally {
       _profileRoute = false;
       await _closeMenuWindow();
@@ -1022,9 +1044,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<void> _settings() async {
     await _openMenuWindow();
     if (!mounted) return;
-    String? action;
     try {
-    action = await showModalBottomSheet<String>(
+    await showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xff101817),
       isScrollControlled: true,
@@ -1042,12 +1063,17 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
               ListTile(
                 leading: const Icon(Icons.hub_outlined),
                 title: const Text('Подключения'),
-                onTap: () => Navigator.pop(context, 'connections'),
+                onTap: () async {
+                  final selected = await _connections();
+                  if (selected && context.mounted && ModalRoute.of(context)?.isCurrent == true) {
+                    Navigator.pop(context);
+                  }
+                },
               ),
               ListTile(
                 leading: const Icon(Icons.exit_to_app),
                 title: const Text('Выход'),
-                onTap: () => Navigator.pop(context, 'exit'),
+                onTap: _exit,
               ),
               if (_session case final active?)
                 ListTile(
@@ -1135,8 +1161,6 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     if (!mounted) return;
     _save();
     setState(() {});
-    if (action == 'connections') await _connections();
-    if (action == 'exit') await _exit();
 
   }
 
