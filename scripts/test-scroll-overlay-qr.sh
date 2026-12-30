@@ -55,9 +55,20 @@ adb shell rm -f /sdcard/Download/SKL-DIAG.txt
 adb shell pm grant "$app" android.permission.CAMERA
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 adb shell wm dismiss-keyguard
-# Keep a normal Activity behind the overlay instead of Launcher3's recents
-# transition: the latter can intercept input even after overlay layout completes.
-adb shell am start -W -a android.settings.SETTINGS
+# Settings explicitly hides non-system overlays. Use a normal emulator app.
+background=
+for pkg in com.android.calculator2 com.android.deskclock com.android.calendar; do
+  component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg" | tr -d '\r' | tail -1 || true)
+  if [[ "$component" == "$pkg/"* ]]; then
+    background=$component
+    break
+  fi
+done
+if [[ -z "$background" ]]; then
+  printf '%s\n' 'No normal background Activity available for overlay test' >&2
+  exit 1
+fi
+adb shell am start -W -n "$background"
 adb shell am start -W -n "$launcher"
 wait_event OVERLAY_ACTIVATED 1
 adb shell am start -W -n "$launcher"
@@ -65,12 +76,34 @@ adb shell am start -W -n "$launcher"
 # have its compact geometry while the Flutter layout already expanded.
 wait_event CONNECTIONS_CONTROL_X_PX 1
 wait_event CONNECTIONS_CONTROL_Y_PX 1
-# Window geometry is not proof of input readiness. Wait until the background
-# Activity owns focus again for consecutive samples.
-adb shell am start -W -a android.settings.SETTINGS
+read -r width height < <(adb shell wm size | tail -1 | awk -F ': ' '{print $NF}' | tr 'x\r' '  ')
+connections_x=$(event_value CONNECTIONS_CONTROL_X_PX)
+connections_y=$(event_value CONNECTIONS_CONTROL_Y_PX)
+test "$connections_x" -ge 0
+test "$connections_x" -lt "$width"
+test "$connections_y" -ge 0
+test "$connections_y" -lt "$height"
+
+# A laid-out overlay can still be hidden by WindowManager. Verify the input
+# window is visible and the measured point falls inside its touchable region.
+adb shell am start -W -n "$background"
 stable=0
 for _ in {1..20}; do
-  if adb shell dumpsys window | awk '/mCurrentFocus=.*com.android.settings/ {found=1} END {exit !found}'; then
+  if adb shell dumpsys window | awk -v pkg="${background%%/*}" '/mCurrentFocus=/ && index($0, pkg "/") {found=1} END {exit !found}' &&
+     adb shell dumpsys input | awk -v app="$app" -v x="$connections_x" -v y="$connections_y" '
+       /name=/ && index($0, " " app ",") && !/NOT_VISIBLE|NOT_TOUCHABLE/ {
+         region=$0
+         sub(/^.*touchableRegion=/, "", region)
+         if (match(region, /^\[-?[0-9]+,-?[0-9]+\]\[-?[0-9]+,-?[0-9]+\]/)) {
+           region=substr(region, RSTART, RLENGTH)
+           gsub(/\]\[/, ",", region)
+           gsub(/\[|\]/, "", region)
+           split(region, b, ",")
+           if (x >= b[1] && x < b[3] && y >= b[2] && y < b[4]) found=1
+         }
+       }
+       END {exit !found}
+     '; then
     stable=$((stable + 1))
     if [[ $stable -ge 2 ]]; then break; fi
   else
@@ -79,17 +112,12 @@ for _ in {1..20}; do
   sleep 1
 done
 if [[ $stable -lt 2 ]]; then
-  printf '%s\n' 'Emulator background Activity did not settle before overlay tap' >&2
+  printf '%s\n' 'Overlay did not become visible and touchable at the measured point' >&2
   adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' >&2 || true
+  adb shell dumpsys window windows | grep -A 30 -B 4 "$app" | tail -120 >&2 || true
+  adb shell dumpsys input | grep -E "name=.*$app|recents_animation_input_consumer|Application Not Responding" >&2 || true
   exit 1
 fi
-read -r width height < <(adb shell wm size | tail -1 | awk -F ': ' '{print $NF}' | tr 'x\r' '  ')
-connections_x=$(event_value CONNECTIONS_CONTROL_X_PX)
-connections_y=$(event_value CONNECTIONS_CONTROL_Y_PX)
-test "$connections_x" -ge 0
-test "$connections_x" -lt "$width"
-test "$connections_y" -ge 0
-test "$connections_y" -lt "$height"
 adb shell dumpsys input | grep -E "name=.*$app|recents_animation_input_consumer|Application Not Responding" || true
 printf 'Tap connections at measured screen coordinates (%s, %s)\n' "$connections_x" "$connections_y"
 adb shell input tap "$connections_x" "$connections_y"
