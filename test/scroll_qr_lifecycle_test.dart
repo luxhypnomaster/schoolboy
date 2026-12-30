@@ -9,7 +9,7 @@ void main() {
   );
   final caller = source.substring(
     source.indexOf('Future<String?> _activityOperation('),
-    source.indexOf('Future<void> _connections()'),
+    source.indexOf('Future<bool> _connections()'),
   );
 
   test('QR route is acknowledged after navigation starts', () {
