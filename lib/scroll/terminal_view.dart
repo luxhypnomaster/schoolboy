@@ -184,7 +184,16 @@ class ScrollTerminalState extends State<ScrollTerminal> {
       );
       return;
     }
-    if (_longPressed) return;
+    if (_longPressed) {
+      final origin = _touchOrigin;
+      if (origin != null &&
+          (_panning || (event.position - origin).distance >= kTouchSlop)) {
+        _panning = true;
+        // The first marker stays fixed while the finger scrolls locally.
+        _scrollBy(-event.delta.dy);
+      }
+      return;
+    }
     final origin = _touchOrigin;
     if (origin == null) return;
     if (!_panning) {
