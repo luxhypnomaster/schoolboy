@@ -73,12 +73,7 @@ class SshSessionService extends TaskHandler {
       if (envelope['type'] == 'scroll_health') {
         final id = envelope['sessionId'] as String?;
         final owner = envelope['uiOwner'] as String?;
-        _sendToUi(jsonEncode({
-          'type': 'scroll_health_ack', 'sessionId': id, 'uiOwner': owner,
-          'sequence': envelope['sequence'],
-          'ready': id != null && owner != null && _uiOwners[id] == owner &&
-              _sessions[id]?.state == SessionState.connected,
-        }));
+        unawaited(_handleScrollHealth(id, owner, envelope['sequence']));
         return;
       }
       final command = ServiceCommand.decode(data);
@@ -112,6 +107,24 @@ class SshSessionService extends TaskHandler {
     } catch (e) {
       _sendToUi(ErrorEvent(message: 'Failed to parse command: $e').encode());
     }
+  }
+
+  Future<void> _handleScrollHealth(String? id, String? owner, Object? sequence) async {
+    final session = _sessions[id];
+    var ready = false;
+    if (session != null && owner != null && _uiOwners[id] == owner) {
+      try {
+        ready = await session.checkHealth();
+      } catch (_) {
+        ready = false;
+      }
+    }
+    _sendToUi(jsonEncode({
+      'type': 'scroll_health_ack', 'sessionId': id, 'uiOwner': owner,
+      'sequence': sequence,
+      'ready': ready && _sessions[id] == session && _uiOwners[id] == owner &&
+          session?.state == SessionState.connected,
+    }));
   }
 
   void _handleCommand(ServiceCommand command) {
