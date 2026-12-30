@@ -27,6 +27,7 @@
                 android:resource="@xml/scroll_paths" />
         </provider>
         <receiver android:name=".UpdateInstallReceiver" android:exported="false" />
+        <receiver android:name=".OverlayExitReceiver" android:exported="false" />
         <activity android:name=".ScrollLauncherActivity" android:exported="true" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

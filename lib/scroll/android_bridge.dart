@@ -13,6 +13,22 @@ class ScrollAndroid {
   static const _channel = MethodChannel('schoolboy/scroll');
   static const _activityChannel = MethodChannel('schoolboy/overlay_activity');
 
+  static Future<void> resetInactiveOverlay() => _channel.invokeMethod<void>('resetInactiveOverlay');
+
+  static Future<void> showExitNotification() => _channel.invokeMethod<void>('showExitNotification');
+
+  static Future<void> cancelExitNotification() => _channel.invokeMethod<void>('cancelExitNotification');
+
+  static Future<void> exitApplication() => _channel.invokeMethod<void>('exitApplication');
+
+  static Future<void> waitUntilClosed() async {
+    for (var i = 0; i < 40; i++) {
+      if (!await FlutterOverlayWindow.isActive()) return;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    throw PlatformException(code: 'overlay_close_timeout');
+  }
+
   static Future<void> finishActivity() =>
       _activityChannel.invokeMethod<void>('finishActivity');
 
@@ -90,6 +106,12 @@ class ScrollAndroid {
 
   static Future<void> background() async {
     await _channel.invokeMethod<bool>('background');
+  }
+
+  static Future<void> backgroundForLaunch() async {
+    if (await _channel.invokeMethod<bool>('background') != true) {
+      throw PlatformException(code: 'activity_background_failed');
+    }
   }
 
   static Future<void> hide() async {
