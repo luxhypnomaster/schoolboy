@@ -262,6 +262,9 @@ class BackgroundSession {
           disconnect(reason: tmux != null && exitCode != null && exitCode != 0
               ? 'Не удалось присоединиться к tmux (код $exitCode).'
               : exitCode == null ? 'Соединение прервано.' : 'Сессия закрыта.');
+        }, onError: (Object error, StackTrace stack) {
+          if (generation != _connectionGeneration) return;
+          unawaited(disconnect(reason: 'Соединение прервано.'));
         });
       }
     } catch (e) {
@@ -279,6 +282,37 @@ class BackgroundSession {
         state = SessionState.disconnected;
       }
     }
+  }
+
+  /// Check the authenticated remote transport, not just the local session state.
+  Future<bool> checkHealth() async {
+    if (state != SessionState.connected) return false;
+    if (connectionType == ConnectionType.local) return true;
+    final client = _client;
+    final generation = _connectionGeneration;
+    try {
+      if (client == null || client.isClosed) {
+        throw StateError('SSH connection closed');
+      }
+      await client.ping().timeout(const Duration(seconds: 5));
+      if (!client.isClosed) {
+        return generation == _connectionGeneration &&
+            state == SessionState.connected;
+      }
+    } catch (_) {
+      // A missed SSH reply means this transport cannot be reused.
+    }
+    if (generation == _connectionGeneration &&
+        state == SessionState.connected) {
+      await disconnect(reason: 'Соединение прервано.');
+    }
+    return false;
+  }
+
+  @visibleForTesting
+  void debugAttachSsh(SSHClient client) {
+    _client = client;
+    state = SessionState.connected;
   }
 
   @visibleForTesting
@@ -807,6 +841,7 @@ class BackgroundSession {
   }
 
   bool handleInput(Uint8List data) {
+    if (state != SessionState.connected) return false;
     if (connectionType == ConnectionType.local) {
       final pty = _pty;
       if (pty == null) return false;
@@ -913,6 +948,7 @@ class BackgroundSession {
   }
 
   Future<void> reconnect() async {
+    state = SessionState.connecting;
     _cancelHostKeyRequest();
     // Clean up old connection
     _ptyOutputSubscription?.cancel();
