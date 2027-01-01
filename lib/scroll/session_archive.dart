@@ -60,7 +60,9 @@ class ScrollSessionArchive {
   String _frame() {
     final buffer = _terminal.buffer;
     if (!_terminal.isUsingAltBuffer || _statusRows == 0 ||
-        _statusRows >= buffer.viewHeight) return buffer.getText().trimRight();
+        _statusRows >= buffer.viewHeight) {
+      return buffer.getText().trimRight();
+    }
     return buffer.getText(BufferRangeLine(
       CellOffset(0, _statusTop ? buffer.scrollBack + _statusRows : 0),
       CellOffset(buffer.viewWidth - 1, buffer.height - 1 - (_statusTop ? 0 : _statusRows)),

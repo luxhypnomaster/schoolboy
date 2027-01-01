@@ -51,6 +51,24 @@ void main() {
     expect(client.closed, isFalse);
   });
 
+  test('reattach does not confirm ready before a remote reply', () async {
+    final client = _Client();
+    final session = BackgroundSession(
+      sessionId: 'health', displayName: 'health', username: 'student',
+      port: 22, identities: [], connectionType: ConnectionType.ssh,
+      keysOnly: true, tmuxSession: 'student',
+    )..debugAttachSsh(client);
+    final events = <String>[];
+    session.onSendToUi = events.add;
+    session.onAttach();
+    expect(events, isEmpty);
+    expect(client.pings, 1);
+    client.reply.complete();
+    await session.checkHealth();
+    await Future<void>.delayed(Duration.zero);
+    expect(events.single, contains('shell_ready'));
+  });
+
   test('draft and periodic check share one remote ping', () async {
     final client = _Client();
     final session = _session()..debugAttachSsh(client);

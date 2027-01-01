@@ -993,7 +993,11 @@ class BackgroundSession {
     if (_hostKeyRequest != null) onSendToUi?.call(_hostKeyRequest!.encode());
 
     if (state == SessionState.connected) {
-      _sendShellReady();
+      if (keysOnly && tmuxSession != null) {
+        unawaited(_confirmAttachedShell());
+      } else {
+        _sendShellReady();
+      }
     }
 
     // Send any pending auth prompts
@@ -1004,6 +1008,18 @@ class BackgroundSession {
         '{"type":"auth_prompt","sessionId":"$sessionId",'
         '"prompt":${jsonEncode(pending.prompt)},"echo":${pending.echo}}',
       );
+    }
+  }
+
+  Future<void> _confirmAttachedShell() async {
+    final generation = _connectionGeneration;
+    try {
+      if (await checkHealth() && uiAttached &&
+          generation == _connectionGeneration && state == SessionState.connected) {
+        _sendShellReady();
+      }
+    } catch (_) {
+      if (generation == _connectionGeneration) _sendError('SSH connection closed');
     }
   }
 

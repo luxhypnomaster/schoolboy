@@ -1038,6 +1038,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _notice(reason);
     final lower = reason.toLowerCase();
     if ((!error && reason == 'Соединение прервано.') ||
+        reason == 'Нет подтверждения подключения к SSH-сервису' ||
         lower.contains('socketexception') ||
         lower.contains('connection reset') ||
         lower.contains('timed out') ||

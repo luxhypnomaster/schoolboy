@@ -379,7 +379,9 @@ class SshSessionService extends TaskHandler {
       pending.nextPart++;
       if (command.last) {
         if (!await session.checkHealth() || _uiOwners[id] != owner ||
-            _sessions[id] != session || _drafts[id] != pending) return;
+            _sessions[id] != session || _drafts[id] != pending) {
+          return;
+        }
         _drafts.remove(id);
         accepted = session.handleInput(pending.bytes.takeBytes());
       } else {
@@ -389,7 +391,9 @@ class SshSessionService extends TaskHandler {
       ScrollDiag.event('DRAFT_INPUT_ERROR');
     } finally {
       if (!accepted && _uiOwners[id] == owner &&
-          _drafts[id]?.request == command.request) _drafts.remove(id);
+          _drafts[id]?.request == command.request) {
+        _drafts.remove(id);
+      }
       _draftAck(command, owner, accepted);
     }
   }
