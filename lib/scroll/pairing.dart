@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
-
 import '../services/key_storage.dart';
 import '../src/rust/api/simple.dart';
 import '../services/scroll_diag.dart';
@@ -128,8 +126,8 @@ class PairingTransportException extends FormatException {
 Future<bool> registerSchoolboyKey(
   SchoolboyQr qr,
   StoredKey key, {
-  @visibleForTesting Future<int> Function(String endpointId)? connectBridge,
-  @visibleForTesting Future<void> Function(int port)? disconnectBridge,
+  Future<int> Function(String endpointId)? connectBridge,
+  Future<void> Function(int port)? disconnectBridge,
 }) async {
   if (qr.sample) throw const PairingRejected();
   ScrollDiag.event('PAIR_BEGIN');
