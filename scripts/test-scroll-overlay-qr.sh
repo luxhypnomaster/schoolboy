@@ -145,16 +145,18 @@ done
 printf '%s\n' 'Emulator: Scroll opened the camera twice, canceled both scans and restored the overlay.'
 
 # Exit through the native notification; no Flutter channel or SSH reply is used.
-adb shell cmd statusbar expand-notifications
 exit_point=
 for _ in {1..10}; do
+  adb shell cmd statusbar expand-notifications
+  adb shell rm -f /sdcard/scroll-exit.xml
   adb shell uiautomator dump /sdcard/scroll-exit.xml >/dev/null 2>&1 || true
   exit_point=$(adb shell cat /sdcard/scroll-exit.xml 2>/dev/null | python3 -c '
 import re, sys, xml.etree.ElementTree as ET
 try:
     root = ET.parse(sys.stdin)
     for node in root.iter("node"):
-        if node.get("text") == "Закрыть приложение и подключения":
+        if (node.get("text") == "Закрыть приложение и подключения"
+                and node.get("package") == "com.android.systemui"):
             b = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
             if len(b) == 4:
                 print((b[0]+b[2])//2, (b[1]+b[3])//2)
@@ -167,6 +169,8 @@ except ET.ParseError:
 done
 test -n "$exit_point"
 read -r exit_x exit_y <<< "$exit_point"
+adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" || true
+printf "Tap native exit notification (%s, %s)\n" "$exit_x" "$exit_y"
 adb shell input tap "$exit_x" "$exit_y"
 wait_event WINDOW_NATIVE_EXIT 1
 adb shell cmd statusbar collapse
