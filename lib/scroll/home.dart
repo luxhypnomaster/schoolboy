@@ -1542,8 +1542,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _pendingDraft.clear();
       // The write may already have reached the remote shell. Never replay
       // automatically after a missing receipt.
-      if (mounted) setState(() => _draftFailure =
-          'Передача не подтверждена. Проверьте вывод перед повторной отправкой.');
+      if (mounted) {
+        setState(() => _draftFailure =
+            'Передача не подтверждена. Проверьте вывод перед повторной отправкой.');
+      }
     } finally {
       if (mounted) {
         if (!_pendingDraft.isPending) {
