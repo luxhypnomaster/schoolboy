@@ -10,7 +10,7 @@ void main() {
       final result = await Process.run('sh', [
         '-c', command.replaceAll('tmux ', 'tmux -L $socket '),
       ]);
-      expect(result.exitCode, 0, reason: result.stderr.toString());
+      expect(result.exitCode, 0, reason: '$command: ${result.stderr}');
       return result.stdout as String;
     }
 
@@ -23,10 +23,10 @@ void main() {
       expect(launched.exitCode, 0, reason: launched.stderr.toString());
       expect((await capture(tmuxStatusCommand('fixture'))).trim(),
         matches(r'^(on|1)\s+bottom$'));
-      await capture("tmux set-option -t '=fixture' status-position top");
+      await capture("tmux set-option -t '=fixture:' status-position top");
       expect((await capture(tmuxStatusCommand('fixture'))).trim(),
         matches(r'^(on|1)\s+top$'));
-      await capture("tmux set-option -t '=fixture' status off");
+      await capture("tmux set-option -t '=fixture:' status off");
       expect((await capture(tmuxStatusCommand('fixture'))).trim(),
         matches(r'^off\s+top$'));
       final command = historyCaptureCommand('fixture', recent: true);
