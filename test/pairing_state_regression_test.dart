@@ -214,6 +214,8 @@ void main() {
         expect(isScrollRetryableTransport(transport, error: true), isTrue, reason: transport);
       }
       expect(isScrollRetryableTransport('Соединение прервано.', error: false), isTrue);
+      expect(isScrollRetryableTransport('AnyhowException(invalid configuration)', error: true), isFalse);
+      expect(isScrollRetryableTransport('SSHAuthAbortError(unknown error)', error: true), isFalse);
     });
   });
 
@@ -236,7 +238,7 @@ void main() {
       temp.deleteSync(recursive: true);
     });
 
-    test('persistence across APK upgrade / restart retains profile and key atomically', () async {
+    test('persistence across restart retains profile and key', () async {
       final qr = _makeQr();
       final keyName = '${qr.username}-${qr.endpoint}';
       final createdKey = await KeyStorage.instance.generateKey(keyName);
@@ -300,6 +302,20 @@ void main() {
       expect(migrated.single.identityIds, [localIdentityId(keyName)]);
     });
 
+    test('concurrent profile saves retain both profiles', () async {
+      final first = SavedConnection(target: _makeQr().target, tmuxSession: 'one');
+      final second = SavedConnection(target: _makeQr().target, tmuxSession: 'two');
+      await Future.wait([
+        ConnectionStorage.instance.save(first),
+        ConnectionStorage.instance.save(second),
+      ]);
+      ConnectionStorage.instance.clearCache();
+      expect(
+        (await ConnectionStorage.instance.list()).map((c) => c.profileId),
+        unorderedEquals([first.profileId, second.profileId]),
+      );
+    });
+
     testWidgets(
       'ConnectScreen _pair handles unconfirmed ACK, transport fallback, host-key mismatch, rejection, and fresh QR',
       (tester) async {
@@ -314,6 +330,7 @@ void main() {
           existingKey = await KeyStorage.instance.generateKey(keyName);
           savedProfile = SavedConnection(
             target: qr.target,
+            profileId: 'existing-profile',
             name: qr.name,
             colorScheme: 'pink',
             overrideRelays: true,
@@ -372,6 +389,7 @@ void main() {
         expect(connected.last.$2.overrideRelays, isTrue);
         expect(connected.last.$2.customRelayUrls, ['https://relay.example']);
         expect(connected.last.$2.colorScheme, 'pink');
+        expect(connected.last.$2.profileId, savedProfile.profileId);
         expect(
           find.text('Регистрация ключа не подтверждена. Откройте свежий QR и повторите сопряжение.'),
           findsNothing,
@@ -517,20 +535,26 @@ UsePAM no
 LogLevel ERROR
 ''');
       final server = await Process.start('/usr/sbin/sshd', ['-D', '-e', '-f', config.path]);
+      final serverErrors = StringBuffer();
+      server.stderr.transform(utf8.decoder).listen(serverErrors.write);
+      unawaited(server.stdout.drain<void>());
       addTearDown(() async {
         server.kill();
         await server.exitCode;
       });
+      var listening = false;
       for (var i = 0; i < 100; i++) {
         try {
           final check = await Socket.connect('127.0.0.1', port);
           check.destroy();
+          listening = true;
           break;
         } on SocketException {
           await Future<void>.delayed(const Duration(milliseconds: 20));
         }
       }
 
+      expect(listening, isTrue, reason: 'sshd did not start: $serverErrors');
       final hosts = KnownHosts(file: () async => File('${temp.path}/known_hosts.json'));
       final goodIdentity = SSHKeyPair.fromPem(await File('${temp.path}/good').readAsString());
       final wrongIdentity = SSHKeyPair.fromPem(await File('${temp.path}/wrong').readAsString());
