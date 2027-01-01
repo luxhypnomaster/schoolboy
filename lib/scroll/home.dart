@@ -65,9 +65,9 @@ bool isScrollRetryableTransport(String reason, {required bool error}) {
       lower.contains('network is unreachable') ||
       lower.contains('timed out') ||
       lower.contains('timeoutexception') ||
-      lower.contains('anyhowexception') ||
       lower.contains('no connection on port') ||
-      lower.contains('sshauthaborterror');
+      lower.contains('connection closed before authentication') ||
+      lower.contains('authentication timed out');
 }
 
 class ScrollHome extends StatefulWidget {
@@ -105,7 +105,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   String? get _draftRecipient {
     final prefs = _preferences;
     if (prefs == null) return null;
-    final id = prefs.profileId ?? _profile?.profileId;
+    final id = _session?.pendingProfile?.profileId ??
+        prefs.profileId ?? _profile?.profileId;
     if (id != null) return 'profile:$id';
     final target = prefs.target ?? _session?.displayName;
     return target == null ? null : 'target:$target:${prefs.tmux}';
@@ -1051,8 +1052,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       try {
         await ConnectionStorage.instance.save(profile);
       } catch (_) {
+        if (!stillReady()) return;
         _notice('SSH подключён, но профиль не удалось сохранить.');
-        return;
       }
       if (!stillReady()) return;
       _prefs.tmux = profile.tmuxSession ?? '';
