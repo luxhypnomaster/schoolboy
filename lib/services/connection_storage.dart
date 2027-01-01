@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:iroh_ssh_app/models/connection_target.dart';
 import 'package:iroh_ssh_app/models/connection_type.dart';
 import 'package:path_provider/path_provider.dart';
@@ -198,11 +199,18 @@ class ConnectionStorage {
     await _write(connections);
   }
 
+  @visibleForTesting
+  void clearCache() => _cache = null;
+
   Future<void> _write(List<SavedConnection> connections) async {
     _cache = connections;
     final f = await _file;
-    await f.writeAsString(
+    await f.parent.create(recursive: true);
+    final pending = File('${f.path}.tmp');
+    await pending.writeAsString(
       jsonEncode(connections.map((c) => c.toJson()).toList()),
+      flush: true,
     );
+    await pending.rename(f.path);
   }
 }

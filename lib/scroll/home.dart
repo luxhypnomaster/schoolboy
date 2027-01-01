@@ -33,6 +33,43 @@ import 'session_archive.dart';
 import 'terminal_view.dart';
 import 'text_buffer.dart';
 
+/// True when the remote SSH server explicitly rejected the client credentials.
+/// Transport interruptions must never match this check.
+bool isScrollAuthFailure(String reason) {
+  final lower = reason.toLowerCase();
+  return lower.contains('sshauthfailerror');
+}
+
+/// True when the server host key failed pinned or known-hosts verification.
+bool isScrollHostKeyFailure(String reason) {
+  final lower = reason.toLowerCase();
+  return lower.contains('sshhostkeyerror') ||
+      lower.contains('ключ ssh-хоста не совпадает');
+}
+
+/// True for transient transport, VPN, socket, or Iroh interruptions that should
+/// retry without invalidating a saved pairing or key.
+bool isScrollRetryableTransport(String reason, {required bool error}) {
+  if (isScrollAuthFailure(reason) || isScrollHostKeyFailure(reason)) {
+    return false;
+  }
+  final lower = reason.toLowerCase();
+  return (!error && reason == 'Соединение прервано.') ||
+      reason == 'Нет подтверждения подключения к SSH-сервису' ||
+      lower.contains('socketexception') ||
+      lower.contains('sshsocketerror') ||
+      lower.contains('connection reset') ||
+      lower.contains('connection refused') ||
+      lower.contains('connection closed') ||
+      lower.contains('broken pipe') ||
+      lower.contains('network is unreachable') ||
+      lower.contains('timed out') ||
+      lower.contains('timeoutexception') ||
+      lower.contains('anyhowexception') ||
+      lower.contains('no connection on port') ||
+      lower.contains('sshauthaborterror');
+}
+
 class ScrollHome extends StatefulWidget {
   const ScrollHome({super.key, this.existing = const [], this.overlay = false});
 
@@ -923,7 +960,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
           _prefs.profileId = _profile?.profileId;
           _save();
         } else {
-          _profile = null;
+          // Keep an already-saved profile active so transient transport failures
+          // still retry, while leaving brand-new unconfirmed pairings null until
+          // SSH authentication succeeds in _onReady.
+          _profile = profiles
+              .where((item) => item.profileId == result.pendingProfile!.profileId)
+              .firstOrNull;
         }
         _accept(result, switchProfile: true);
         return true;
@@ -1057,14 +1099,16 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       _readingHistory = false;
     });
     _stable?.cancel();
+    if (isScrollAuthFailure(reason)) {
+      _notice('Ошибка SSH-аутентификации: сервер отклонил ключ. Сохранённое подключение не удалено.');
+      return;
+    }
+    if (isScrollHostKeyFailure(reason)) {
+      _notice(reason);
+      return;
+    }
     _notice(reason);
-    final lower = reason.toLowerCase();
-    if ((!error && reason == 'Соединение прервано.') ||
-        reason == 'Нет подтверждения подключения к SSH-сервису' ||
-        lower.contains('socketexception') ||
-        lower.contains('connection reset') ||
-        lower.contains('timed out') ||
-        lower.contains('connection closed')) {
+    if (isScrollRetryableTransport(reason, error: error)) {
       _scheduleRetry();
     }
   }
