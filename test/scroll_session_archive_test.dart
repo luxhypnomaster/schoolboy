@@ -44,6 +44,25 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  test('confirmed tmux status rows are excluded only from readable archive', () async {
+    final directory = await Directory.systemTemp.createTemp('scroll-status');
+    addTearDown(() => directory.delete(recursive: true));
+    final archive = ScrollSessionArchive(Future.value(directory),
+      onError: () => fail('archive write failed'));
+    archive.resize(80, 5);
+    archive.configureTmuxStatus('on', 'bottom');
+    const first = '\x1b[?1049h\x1b[Hagent says [student] bash*\x1b[5;1H[student] 20:54';
+    const second = '\x1b[5;1H[student] 20:55';
+    archive.add(utf8.encode(first));
+    archive.flush();
+    archive.add(utf8.encode(second));
+    await archive.close();
+    final page = await ScrollSessionArchive.page(directory);
+    expect(page.text, 'agent says [student] bash*');
+    expect(await File('${directory.path}/output.pty').readAsBytes(),
+      utf8.encode(first + second));
+  });
+
   test('alternate screen redraws keep earlier frames and exact raw bytes', () async {
     final directory = await Directory.systemTemp.createTemp('scroll-alt');
     addTearDown(() => directory.delete(recursive: true));

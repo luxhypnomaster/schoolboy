@@ -29,6 +29,8 @@ class ScrollSessionArchive {
   Timer? _timer;
   Future<void> _writes = Future<void>.value();
   String _previous = '';
+  int _statusRows = 0;
+  bool _statusTop = false;
   bool _closed = false;
   bool _failed = false;
 
@@ -42,6 +44,27 @@ class ScrollSessionArchive {
 
   void resize(int width, int height) {
     if (width > 0 && height > 0) _terminal.resize(width, height);
+  }
+
+  // Only omit rows identified by tmux, never match text that may be agent output.
+  void configureTmuxStatus(String status, String position) {
+    final rows = status == 'on' ? 1 : int.tryParse(status) ?? 0;
+    if (rows < 0 || rows > 5 || (position != 'top' && position != 'bottom')) return;
+    if (rows == _statusRows && (position == 'top') == _statusTop) return;
+    flush();
+    _statusRows = rows;
+    _statusTop = position == 'top';
+    _previous = _frame();
+  }
+
+  String _frame() {
+    final buffer = _terminal.buffer;
+    if (!_terminal.isUsingAltBuffer || _statusRows == 0 ||
+        _statusRows >= buffer.viewHeight) return buffer.getText().trimRight();
+    return buffer.getText(BufferRangeLine(
+      CellOffset(0, _statusTop ? buffer.scrollBack + _statusRows : 0),
+      CellOffset(buffer.viewWidth - 1, buffer.height - 1 - (_statusTop ? 0 : _statusRows)),
+    )).trimRight();
   }
 
   void add(List<int> bytes) {
@@ -58,7 +81,7 @@ class ScrollSessionArchive {
     _timer = null;
     final bytes = _pendingBytes.takeBytes();
     if (bytes.isEmpty) return;
-    final frame = _terminal.buffer.getText().trimRight();
+    final frame = _frame();
     var added = '';
     if (frame.isNotEmpty && frame != _previous) {
       // Append only new logical lines when consecutive frames overlap.

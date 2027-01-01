@@ -97,7 +97,8 @@ class TerminalTabState extends State<TerminalTab>
   StringBuffer _ipcAuthBuffer = StringBuffer();
   bool _ipcAuthEcho = true;
   bool _replayReceived = false;
-  int _historyRequest = 0;
+  // A reattached tab must not accept chunks from the previous owner.
+  int _historyRequest = DateTime.now().microsecondsSinceEpoch;
   Completer<String>? _historyWaiting;
   BytesBuilder? _historyBytes;
 
@@ -166,7 +167,7 @@ class TerminalTabState extends State<TerminalTab>
         _sendOwned(InputCommand(sessionId: widget.session.sessionId,
           dataBase64: base64Encode(bytes.sublist(start, end)),
           request: request, part: part, last: end == bytes.length));
-        if (!await ack.future.timeout(const Duration(seconds: 5))) {
+        if (!await ack.future.timeout(const Duration(seconds: 10))) {
           throw StateError('SSH-сервис отклонил поручение.');
         }
       }

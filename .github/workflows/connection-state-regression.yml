@@ -2,7 +2,7 @@ name: Connection state regression
 
 on:
   push:
-    branches: [fix/scroll-connection-state-01]
+    branches: [fix/scroll-connection-state-01, fix/scroll-connection-audit-01]
 
 jobs:
   regression:

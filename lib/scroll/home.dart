@@ -950,9 +950,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   void _accept(SshSessionInfo session, {bool switchProfile = false}) {
     final old = _session;
-    if (old?.sessionId != session.sessionId) {
-      _terminalTab = GlobalKey<TerminalTabState>();
-    }
+    // A reused background session still needs a fresh attach/ownership ACK.
+    _terminalTab = GlobalKey<TerminalTabState>();
     _retry?.cancel();
     _retry = null;
     if (switchProfile) {
@@ -980,7 +979,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<void> _onReady(SshSessionInfo session) async {
     ScrollDiag.event('HOME_READY_ENTER');
-    if (!mounted || _session?.sessionId != session.sessionId) return;
+    final tab = _terminalTab.currentState;
+    bool stillReady() => mounted && identical(_session, session) &&
+        !_prefs.disconnected && identical(tab, _terminalTab.currentState) &&
+        (!Platform.isAndroid || tab?.ownsShell == true);
+    if (!stillReady()) return;
     _retry?.cancel();
     if (session.pendingProfile case final profile?) {
       try {
@@ -989,7 +992,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
         _notice('SSH подключён, но профиль не удалось сохранить.');
         return;
       }
-      if (!mounted || _session?.sessionId != session.sessionId) return;
+      if (!stillReady()) return;
       _prefs.tmux = profile.tmuxSession ?? '';
       _prefs.profileId = profile.profileId;
     }
@@ -1425,6 +1428,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   Future<bool> _sendDraft(Terminal terminal) async {
     final tab = _terminalTab.currentState;
     if (_sendingDraft || !_ready || _session == null || tab == null) return false;
+    if (Platform.isAndroid && !tab.ownsShell) {
+      _onClosed(_session!, 'Соединение прервано.');
+      return false;
+    }
     if (_draft.text.isEmpty) return true;
     _sendingDraft = true;
     final original = _draft.text;

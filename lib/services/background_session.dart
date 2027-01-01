@@ -258,15 +258,20 @@ class BackgroundSession {
         _sendShellReady();
 
         _session!.stdout.listen((data) {
+          if (generation != _connectionGeneration) return;
           _stdoutBuffer.add(data);
           _stdoutFlushTimer ??= Timer(_batchDuration, _flushStdout);
         });
 
         _session!.stderr.listen((data) {
+          if (generation != _connectionGeneration) return;
           _stderrBuffer.add(data);
           _stderrFlushTimer ??= Timer(_batchDuration, _flushStderr);
         });
 
+        if (tmux != null && _archive != null) {
+          unawaited(_configureArchiveStatus(client, tmux, generation));
+        }
         session.done.then((_) {
           if (generation != _connectionGeneration) return;
           _flushStdout();
@@ -297,10 +302,48 @@ class BackgroundSession {
     }
   }
 
+  // The archive uses the actual tmux status geometry, not a text heuristic.
+  // Optional metadata must never delay PTY readiness.
+  Future<void> _configureArchiveStatus(SSHClient client, String tmux, int generation) async {
+    SSHSession? channel;
+    var expired = false;
+    try {
+      channel = await client.execute(tmuxStatusCommand(tmux)).then((value) {
+        if (expired) value.close();
+        return value;
+      }).timeout(const Duration(seconds: 5));
+      final output = await channel.stdout.cast<List<int>>().transform(const Utf8Decoder()).join()
+          .timeout(const Duration(seconds: 5));
+      await channel.done.timeout(const Duration(seconds: 5));
+      final fields = output.trim().split(RegExp(r'\s+'));
+      if (channel.exitCode == 0 && fields.length == 2 &&
+          generation == _connectionGeneration) {
+        _archive?.configureTmuxStatus(fields[0], fields[1]);
+      }
+    } catch (_) {
+      // Unknown geometry: keep the full frame and the complete raw recording.
+    } finally {
+      expired = true;
+      channel?.close();
+    }
+  }
+
   /// Check the authenticated remote transport, not just the local session state.
-  Future<bool> checkHealth() async {
-    if (state != SessionState.connected) return false;
-    if (connectionType == ConnectionType.local) return true;
+  Future<bool>? _healthCheck;
+  int? _healthGeneration;
+
+  Future<bool> checkHealth() {
+    if (state != SessionState.connected) return Future.value(false);
+    if (connectionType == ConnectionType.local) return Future.value(true);
+    final generation = _connectionGeneration;
+    if (_healthGeneration == generation && _healthCheck != null) return _healthCheck!;
+    _healthGeneration = generation;
+    return _healthCheck = _checkSshHealth().whenComplete(() {
+      if (_healthGeneration == generation) _healthCheck = null;
+    });
+  }
+
+  Future<bool> _checkSshHealth() async {
     final client = _client;
     final generation = _connectionGeneration;
     try {
@@ -863,7 +906,7 @@ class BackgroundSession {
       pty.write(data);
     } else {
       final session = _session;
-      if (session == null) return false;
+      if (session == null || _client?.isClosed != false) return false;
       session.write(data);
     }
     return true;
@@ -892,6 +935,7 @@ class BackgroundSession {
     }
     _capturingHistory = true;
     SSHSession? capture;
+    var expired = false;
     try {
       String command;
       if (start == null) {
@@ -908,7 +952,10 @@ class BackgroundSession {
           command = historyPageCommand(buffer, start, end);
         }
       }
-      capture = await client.execute(command).timeout(const Duration(seconds: 5));
+      capture = await client.execute(command).then((value) {
+        if (expired) value.close();
+        return value;
+      }).timeout(const Duration(seconds: 5));
       var total = 0;
       await for (final data in capture.stdout.timeout(const Duration(seconds: 8))) {
         total += data.length;
@@ -923,6 +970,7 @@ class BackgroundSession {
     } catch (_) {
       send(done: true, error: true);
     } finally {
+      expired = true;
       capture?.close();
       _capturingHistory = false;
     }
@@ -964,6 +1012,7 @@ class BackgroundSession {
   }
 
   Future<void> reconnect() async {
+    if (_closing != null) throw StateError('Connection closing');
     state = SessionState.connecting;
     _cancelHostKeyRequest();
     // Clean up old connection
@@ -983,7 +1032,8 @@ class BackgroundSession {
     if (_stdoutBuffer.length > 0) _flushStdout();
     if (_stderrBuffer.length > 0) _flushStderr();
     _archive?.flush();
-    _authCompleter?.complete('');
+    _archive?.configureTmuxStatus('off', 'bottom');
+    if (_authCompleter?.isCompleted == false) _authCompleter!.complete('');
     _authCompleter = null;
     for (final pending in _pendingAuthPrompts) {
       pending.completer.complete('');
@@ -1011,9 +1061,13 @@ class BackgroundSession {
     await connect();
   }
 
-  Future<void> disconnect({String reason = 'Disconnected'}) async {
+  Future<void>? _closing;
+
+  Future<void> disconnect({String reason = 'Disconnected'}) =>
+      _closing ??= _disconnect(reason);
+
+  Future<void> _disconnect(String reason) async {
     _cancelHostKeyRequest();
-    if (state == SessionState.disconnected) return;
     state = SessionState.disconnected;
     _stdoutFlushTimer?.cancel();
     _stderrFlushTimer?.cancel();
@@ -1045,7 +1099,8 @@ class BackgroundSession {
       );
     }
     // Complete any pending auth with empty string to unblock
-    _authCompleter?.complete('');
+    if (_authCompleter?.isCompleted == false) _authCompleter!.complete('');
+    _authCompleter = null;
     for (final pending in _pendingAuthPrompts) {
       pending.completer.complete('');
     }

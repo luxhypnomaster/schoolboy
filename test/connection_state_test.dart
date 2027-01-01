@@ -51,6 +51,28 @@ void main() {
     expect(client.closed, isFalse);
   });
 
+  test('draft and periodic check share one remote ping', () async {
+    final client = _Client();
+    final session = _session()..debugAttachSsh(client);
+    final first = session.checkHealth();
+    final second = session.checkHealth();
+    expect(client.pings, 1);
+    client.reply.complete();
+    expect(await first, isTrue);
+    expect(await second, isTrue);
+  });
+
+  test('disconnected state still releases resources exactly once', () async {
+    final client = _Client();
+    final session = _session()..debugAttachSsh(client);
+    session.state = SessionState.disconnected;
+    var ended = 0;
+    session.onSessionEnded = () => ended++;
+    await Future.wait([session.disconnect(), session.disconnect()]);
+    expect(client.closed, isTrue);
+    expect(ended, 1);
+  });
+
   testWidgets('silent remote times out, closes and ends session once', (tester) async {
     final client = _Client();
     final session = _session()..debugAttachSsh(client);

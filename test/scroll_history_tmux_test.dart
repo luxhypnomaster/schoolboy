@@ -8,7 +8,7 @@ void main() {
     final socket = 'scroll-test-${DateTime.now().microsecondsSinceEpoch}';
     Future<String> capture(String command) async {
       final result = await Process.run('sh', [
-        '-c', command.replaceFirst('tmux ', 'tmux -L $socket '),
+        '-c', command.replaceAll('tmux ', 'tmux -L $socket '),
       ]);
       expect(result.exitCode, 0, reason: result.stderr.toString());
       return result.stdout as String;
@@ -21,6 +21,14 @@ void main() {
         "sh -c 'seq 0 2399; echo CAPTURE_READY; sleep 60'",
       ]);
       expect(launched.exitCode, 0, reason: launched.stderr.toString());
+      expect((await capture(tmuxStatusCommand('fixture'))).trim(),
+        matches(r'^(on|1)\s+bottom$'));
+      await capture("tmux set-option -t '=fixture' status-position top");
+      expect((await capture(tmuxStatusCommand('fixture'))).trim(),
+        matches(r'^(on|1)\s+top$'));
+      await capture("tmux set-option -t '=fixture' status off");
+      expect((await capture(tmuxStatusCommand('fixture'))).trim(),
+        matches(r'^off\s+top$'));
       final command = historyCaptureCommand('fixture', recent: true);
       String current = '';
       for (var i = 0; i < 50; i++) {

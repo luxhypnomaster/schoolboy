@@ -136,7 +136,7 @@ class SshSessionService extends TaskHandler {
       case DisconnectCommand():
         _handleDisconnect(command);
       case InputCommand():
-        _handleInput(command);
+        unawaited(_handleInput(command));
       case ResizeCommand():
         _handleResize(command);
       case HistoryCommand():
@@ -175,20 +175,22 @@ class SshSessionService extends TaskHandler {
       return;
     }
     final key = command.logicalSessionId;
+    final existing = key == null ? null : _sessions[_logicalSessions[key]];
     if (key != null) {
-      final existing = _sessions[_logicalSessions[key]];
-      if (existing != null) {
+      final pending = _pendingConnections[key];
+      if (pending != null) { pending.add(command); return; }
+      if (existing != null && existing.state != SessionState.disconnected) {
         _replyConnected(existing.sessionId, existing, command);
         return;
       }
-      final pending = _pendingConnections[key];
-      if (pending != null) { pending.add(command); return; }
       _pendingConnections[key] = [command];
     }
     _connectingCount++;
     final sessionId = 'session_${_sessionCounter++}';
 
     try {
+      if (existing != null) await existing.disconnect();
+      if (_stopping) throw StateError('Service stopping');
       switch (command.connectionType) {
         case ConnectionType.iroh:
           await _handleConnectIroh(sessionId, command);
@@ -353,10 +355,14 @@ class SshSessionService extends TaskHandler {
     if (_sessions.containsKey(command.sessionId)) _removeSession(command.sessionId);
   }
 
-  void _handleInput(InputCommand command) {
+  Future<void> _handleInput(InputCommand command) async {
     final session = _sessions[command.sessionId];
     if (command.request == null) {
-      session?.handleInput(base64Decode(command.dataBase64));
+      try {
+        session?.handleInput(base64Decode(command.dataBase64));
+      } catch (_) {
+        ScrollDiag.event('TERMINAL_INPUT_ERROR');
+      }
       return;
     }
     final id = command.sessionId;
@@ -372,13 +378,18 @@ class SshSessionService extends TaskHandler {
       pending.bytes.add(chunk);
       pending.nextPart++;
       if (command.last) {
+        if (!await session.checkHealth() || _uiOwners[id] != owner ||
+            _sessions[id] != session || _drafts[id] != pending) return;
         _drafts.remove(id);
         accepted = session.handleInput(pending.bytes.takeBytes());
       } else {
         accepted = true;
       }
+    } catch (_) {
+      ScrollDiag.event('DRAFT_INPUT_ERROR');
     } finally {
-      if (!accepted) _drafts.remove(id);
+      if (!accepted && _uiOwners[id] == owner &&
+          _drafts[id]?.request == command.request) _drafts.remove(id);
       _draftAck(command, owner, accepted);
     }
   }
