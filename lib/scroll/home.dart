@@ -60,6 +60,19 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   int _archiveLimit = 0;
   bool _historyAtStart = false;
   bool _sendingDraft = false;
+  final _pendingDraft = ScrollDraftQueue();
+  Timer? _pendingDraftTimer;
+  bool _draftWaitForReady = false;
+  String? _draftFailure;
+  bool get _draftBusy => _sendingDraft || _pendingDraft.isPending;
+  String? get _draftRecipient {
+    final prefs = _preferences;
+    if (prefs == null) return null;
+    final id = prefs.profileId ?? _profile?.profileId;
+    if (id != null) return 'profile:$id';
+    final target = prefs.target ?? _session?.displayName;
+    return target == null ? null : 'target:$target:${prefs.tmux}';
+  }
   bool _readingHistory = false;
   int _historyEpoch = 0;
   bool _zooming = false;
@@ -597,6 +610,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _resizeTimer?.cancel();
     _outputPoll?.cancel();
     _liveHistory.reset();
+    _pendingDraftTimer?.cancel();
+    _pendingDraft.clear();
     _draft.dispose();
     ScrollAndroid.listen((_) async => null);
     if (widget.overlay) {
@@ -865,6 +880,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<bool> _connections() async {
+    if (_sendingDraft) {
+      _notice('Дождитесь подтверждения передачи поручения.');
+      return false;
+    }
     if (_profileRoute || _backgroundProfile != null || !mounted) return false;
     _profileRoute = true;
     ScrollDiag.event('CONNECTIONS_OPEN_REQUEST');
@@ -955,6 +974,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     _retry?.cancel();
     _retry = null;
     if (switchProfile) {
+      _cancelPendingDraft('Отправка отменена: выбран другой агент.');
       _viewport.currentState?.clearSelection();
       if (old != null || _prefs.target != null) {
         _draft.clear();
@@ -1007,6 +1027,8 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     });
     _save();
     ScrollDiag.event('HOME_READY_STATE');
+    _draftWaitForReady = false;
+    _tryPendingDraft();
     _outputPoll ??= Timer.periodic(const Duration(seconds: 2), (_) {
       unawaited(_pollCurrentOutput());
     });
@@ -1069,6 +1091,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       return;
     }
     if (_ready || _connecting || _retry != null) {
+      _cancelPendingDraft('Отправка отменена: подключение выключено.');
       _retry?.cancel();
       if (_session case final active?) {
         FlutterForegroundTask.sendDataToTask(
@@ -1239,6 +1262,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
       await _closeMenuWindow();
     }
     if (confirmed != true || !mounted) return;
+    _cancelPendingDraft('Отправка отменена: Свиток закрывается.');
     _retry?.cancel();
     _retry = null;
     _prefs.disconnected = true;
@@ -1272,6 +1296,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   void _appendDraft(String text) {
+    if (_draftBusy) {
+      _notice('Уже есть поручение в отправке.');
+      return;
+    }
     final value = _draft.text + text;
     if (value.length > ScrollDraft.byteLimit) {
       _notice('Черновик превышает 8 МиБ.');
@@ -1301,6 +1329,10 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
   }
 
   Future<void> _receiveSharedFile() async {
+    if (_draftBusy) {
+      _notice('Дождитесь отправки или отмените её, затем повторите импорт.');
+      return;
+    }
     final path = await ScrollAndroid.takeSharedFile();
     if (path == null) return;
     await _appendFile(File(path));
@@ -1334,10 +1366,14 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
 
   Future<void> _editDraft([Terminal? terminal]) async {
     if (_editorOpen || !mounted) return;
+    if (_draftBusy) {
+      _notice('Уже есть поручение в отправке.');
+      return;
+    }
     _editorOpen = true;
     await _openMenuWindow();
     if (!mounted) return;
-    String? sendError;
+    String? sendError = _draftFailure;
     try {
     final submitted = await showDialog<bool>(
       context: context,
@@ -1394,23 +1430,12 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
             child: const Text('Отмена'),
           ),
           FilledButton(
-            onPressed: _sendingDraft ? null : () async {
-              final target = terminal ?? _liveTerminal;
+            onPressed: _sendingDraft ? null : () {
               if (_draft.text.isEmpty) { Navigator.pop(context, true); return; }
-              if (target == null || !_ready) {
-                update(() => sendError = 'Агент не подключён.');
-                return;
-              }
-              sendError = null;
-              final pending = _sendDraft(target);
-              update(() {});
-              final accepted = await pending;
-              if (!context.mounted) return;
-              update(() {});
-              if (accepted) {
+              if (_queueDraft()) {
                 Navigator.pop(context, true);
               } else {
-                update(() => sendError = _noticeText ?? 'Передача не подтверждена.');
+                update(() => sendError = _noticeText ?? 'Не удалось поставить поручение в очередь.');
               }
             },
             child: Text(_sendingDraft ? 'Передача…' : 'Готово'),
@@ -1426,44 +1451,117 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<bool> _sendDraft(Terminal terminal) async {
-    final tab = _terminalTab.currentState;
-    if (_sendingDraft || !_ready || _session == null || tab == null) return false;
-    if (Platform.isAndroid && !tab.ownsShell) {
-      _onClosed(_session!, 'Соединение прервано.');
+  bool _queueDraft() {
+    if (_draftBusy) {
+      _notice('Уже есть поручение в отправке.');
       return false;
     }
-    if (_draft.text.isEmpty) return true;
-    _sendingDraft = true;
-    final original = _draft.text;
+    final recipient = _draftRecipient;
+    if (recipient == null) {
+      _notice('Сначала выберите агента.');
+      return false;
+    }
     try {
-      final text = ScrollDraft.prepare(original, bracketed: terminal.bracketedPasteMode);
-      await tab.submitScrollDraft(text);
-      if (!mounted) return false;
-      if (_draft.text == original) _draft.clear();
-      _live();
-      _notice('Поручение передано в SSH.');
-      return true;
+      ScrollDraft.prepare(_draft.text, bracketed: true);
     } on FormatException catch (error) {
       _notice(error.message.toString());
       return false;
-    } on TimeoutException {
-      _notice('Нет подтверждения SSH. Проверьте вывод перед повторной отправкой.');
-      return false;
-    } catch (error) {
-      _notice('Передача не подтверждена: $error');
-      return false;
+    }
+    if (!_pendingDraft.enqueue(_draft.text, recipient, DateTime.now())) return false;
+    _draftWaitForReady = false;
+    setState(() => _draftFailure = null);
+    _pendingDraftTimer = Timer.periodic(const Duration(seconds: 1), (_) => _tryPendingDraft());
+    _tryPendingDraft();
+    if (_pendingDraft.isPending) {
+      _notice('Поручение в очереди. Ожидание связи — до 2 минут.');
+      if (!_prefs.disconnected && !_ready && !_connecting && _retry == null) {
+        unawaited(_connectSaved());
+      }
+    }
+    return true;
+  }
+
+  void _cancelPendingDraft(String reason) {
+    if (!_pendingDraft.isPending || _sendingDraft) return;
+    _pendingDraft.clear();
+    _draftWaitForReady = false;
+    _pendingDraftTimer?.cancel();
+    _pendingDraftTimer = null;
+    setState(() => _draftFailure = reason);
+    _notice(reason);
+  }
+
+  void _tryPendingDraft() {
+    if (!mounted || !_pendingDraft.isPending || _sendingDraft) return;
+    final now = DateTime.now();
+    if (_pendingDraft.expired(now)) {
+      _cancelPendingDraft('Не удалось отправить поручение за 2 минуты. Текст сохранён.');
+      return;
+    }
+    final recipient = _draftRecipient;
+    if (!_pendingDraft.matches(recipient)) {
+      _cancelPendingDraft('Отправка отменена: изменился получатель.');
+      return;
+    }
+    final tab = _terminalTab.currentState;
+    if (_draftWaitForReady || !_ready || _prefs.disconnected || tab == null || !tab.ownsShell) return;
+    // PI may enable bracketed paste after the shell-ready event. Wait locally;
+    // never send a multiline draft as raw commands.
+    if (!_pendingDraft.canPaste(bracketed: tab.bracketedPasteMode)) return;
+    final original = _pendingDraft.textFor(recipient!, now);
+    if (original == null) return;
+    setState(() => _sendingDraft = true);
+    unawaited(_sendDraft(tab, original));
+  }
+
+  Future<void> _sendDraft(TerminalTabState tab, String original) async {
+    try {
+      final text = ScrollDraft.prepare(original, bracketed: tab.bracketedPasteMode);
+      await tab.submitScrollDraft(text);
+      if (!mounted) return;
+      _pendingDraft.clear();
+      if (_draft.text == original) _draft.clear();
+      _live();
+      _notice('Поручение передано в SSH.');
+    } on ScrollDraftNotSent catch (error) {
+      // Only a definitive pre-write rejection permits retry. Wait for genuine
+      // shell readiness again rather than repeatedly probing the remote.
+      if (mounted) {
+        if (_prefs.disconnected) {
+          _pendingDraft.clear();
+          setState(() => _draftFailure = 'Отправка отменена: подключение выключено.');
+        } else {
+          _draftWaitForReady = error.waitForReady;
+          _notice('Поручение осталось в очереди.');
+        }
+      }
+    } on FormatException catch (error) {
+      _pendingDraft.clear();
+      if (mounted) setState(() => _draftFailure = error.message.toString());
+    } catch (_) {
+      _pendingDraft.clear();
+      // The write may already have reached the remote shell. Never replay
+      // automatically after a missing receipt.
+      if (mounted) setState(() => _draftFailure =
+          'Передача не подтверждена. Проверьте вывод перед повторной отправкой.');
     } finally {
-      _sendingDraft = false;
+      if (mounted) {
+        if (!_pendingDraft.isPending) {
+          _pendingDraftTimer?.cancel();
+          _pendingDraftTimer = null;
+        }
+        setState(() => _sendingDraft = false);
+        if (_draftFailure != null) _notice(_draftFailure!);
+      }
     }
   }
 
   void _enter(Terminal? terminal) {
-    if (!_ready || terminal == null) return;
+    if (_draftBusy) return;
     if (_draft.text.isNotEmpty) {
-      unawaited(_sendDraft(terminal));
-    } else {
-      terminal.keyInput(TerminalKey.enter);
+      _queueDraft();
+    } else if (_ready) {
+      terminal?.keyInput(TerminalKey.enter);
     }
   }
 
@@ -1619,9 +1717,11 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
     } else {
       buttons = [
         _control('Копировать', _reportMenu),
-        _control('Вставить', () => _paste(terminal)),
-        _control('Ввод', () => _editDraft(terminal)),
-        _control('Enter', _ready ? () => _enter(terminal) : null),
+        _control('Вставить', _draftBusy ? null : () => _paste(terminal)),
+        _pendingDraft.isPending && !_sendingDraft
+            ? _control('Отмена', () => _cancelPendingDraft('Отправка отменена. Текст сохранён.'))
+            : _control('Ввод', _sendingDraft ? null : () => _editDraft(terminal)),
+        _control('Enter', !_draftBusy && (_ready || _draft.text.isNotEmpty) ? () => _enter(terminal) : null),
         _control(
           'Esc',
           _ready ? () => terminal?.keyInput(TerminalKey.escape) : null,
@@ -1969,6 +2069,7 @@ class _ScrollHomeState extends State<ScrollHome> with WidgetsBindingObserver {
                             child: Text(
                               _history == null
                                   ? '$_agentName · $_status${mirror != null ? (_ready ? ' · Live' : ' · tmux') : ''}'
+                                      '${_sendingDraft ? ' · Передача…' : _pendingDraft.isPending ? ' · Очередь 1' : _draftFailure != null ? ' · Проверьте отправку' : ''}'
                                   : '$_agentName · ${_archiveStart != null ? 'Архив' : 'История tmux'}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,

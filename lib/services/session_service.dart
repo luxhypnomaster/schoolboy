@@ -368,8 +368,12 @@ class SshSessionService extends TaskHandler {
     final id = command.sessionId;
     final owner = _uiOwners[id];
     var accepted = false;
+    var retryable = false;
     try {
-      if (session == null || owner == null || session.state != SessionState.connected) return;
+      if (session == null || owner == null || session.state != SessionState.connected) {
+        retryable = true;
+        return;
+      }
       if (command.part == 0) _drafts[id] = _PendingDraft(command.request!);
       final pending = _drafts[id];
       if (pending == null || pending.request != command.request || pending.nextPart != command.part) return;
@@ -378,12 +382,15 @@ class SshSessionService extends TaskHandler {
       pending.bytes.add(chunk);
       pending.nextPart++;
       if (command.last) {
+        retryable = true; // No bytes have been written yet.
         if (!await session.checkHealth() || _uiOwners[id] != owner ||
             _sessions[id] != session || _drafts[id] != pending) {
           return;
         }
         _drafts.remove(id);
+        retryable = false; // A thrown write may have partially reached the shell.
         accepted = session.handleInput(pending.bytes.takeBytes());
+        retryable = !accepted;
       } else {
         accepted = true;
       }
@@ -394,14 +401,15 @@ class SshSessionService extends TaskHandler {
           _drafts[id]?.request == command.request) {
         _drafts.remove(id);
       }
-      _draftAck(command, owner, accepted);
+      _draftAck(command, owner, accepted, retryable: retryable);
     }
   }
 
-  void _draftAck(InputCommand command, String? owner, bool accepted) {
+  void _draftAck(InputCommand command, String? owner, bool accepted, {bool retryable = false}) {
     _sendToUi(jsonEncode({
       'type': 'draft_ack', 'sessionId': command.sessionId, 'uiOwner': owner,
       'request': command.request, 'part': command.part, 'accepted': accepted,
+      'retryable': retryable,
     }));
   }
 

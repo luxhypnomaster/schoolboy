@@ -128,7 +128,8 @@ class TerminalTabState extends State<TerminalTab>
   }
   bool get historyBusy => _historyWaiting != null;
   bool get ownsShell => _ownership.isCompleted && _shellReady && _connected;
-  Completer<bool>? _draftAck;
+  bool get bracketedPasteMode => _terminal.bracketedPasteMode;
+  Completer<({bool accepted, bool retryable})>? _draftAck;
   String? _draftRequest;
   int _draftPart = 0;
   List<int>? _draftMuxBytes;
@@ -138,7 +139,7 @@ class TerminalTabState extends State<TerminalTab>
   /// chunks. The service writes them once, only after the complete draft.
   Future<void> submitScrollDraft(String text) async {
     if (!ownsShell || _draftRequest != null || _terminal.onOutput == null) {
-      throw StateError('SSH-сервис не подтвердил готовность.');
+      throw const ScrollDraftNotSent(waitForReady: true);
     }
     final payload = StringBuffer();
     final output = _terminal.onOutput;
@@ -158,16 +159,18 @@ class TerminalTabState extends State<TerminalTab>
       final muxAccepted = _draftMuxAccepted = Completer<void>();
       _zmodemMux?.terminalWrite(payload.toString());
       await muxAccepted.future.timeout(const Duration(seconds: 2), onTimeout: () {
-        throw StateError('Терминал занят передачей файла или не готов.');
+        throw const ScrollDraftNotSent(waitForReady: false);
       });
       for (var start = 0, part = 0; start < bytes.length; start += 32768, part++) {
         final end = (start + 32768).clamp(0, bytes.length);
         _draftPart = part;
-        final ack = _draftAck = Completer<bool>();
+        final ack = _draftAck = Completer<({bool accepted, bool retryable})>();
         _sendOwned(InputCommand(sessionId: widget.session.sessionId,
           dataBase64: base64Encode(bytes.sublist(start, end)),
           request: request, part: part, last: end == bytes.length));
-        if (!await ack.future.timeout(const Duration(seconds: 10))) {
+        final receipt = await ack.future.timeout(const Duration(seconds: 10));
+        if (!receipt.accepted) {
+          if (receipt.retryable) throw const ScrollDraftNotSent(waitForReady: true);
           throw StateError('SSH-сервис отклонил поручение.');
         }
       }
@@ -363,7 +366,8 @@ class TerminalTabState extends State<TerminalTab>
         if (envelope['sessionId'] == widget.session.sessionId &&
             envelope['uiOwner'] == _uiOwner && envelope['request'] == _draftRequest &&
             envelope['part'] == _draftPart && _draftAck?.isCompleted == false) {
-          _draftAck!.complete(envelope['accepted'] == true);
+          _draftAck!.complete((accepted: envelope['accepted'] == true,
+              retryable: envelope['retryable'] == true));
         }
         return;
       }
@@ -844,7 +848,7 @@ class TerminalTabState extends State<TerminalTab>
     _zmodemMux = null;
     _healthTimer?.cancel();
     if (_isAndroid) {
-      if (_draftAck?.isCompleted == false) _draftAck!.complete(false);
+      if (_draftAck?.isCompleted == false) _draftAck!.complete((accepted: false, retryable: false));
       _ipcStdoutController?.close();
       _ipcStdoutController = null;
       _ipcStdinController?.close();
@@ -956,4 +960,10 @@ class _WithProgress<T> extends StreamTransformerBase<List<T>, List<T>> {
       },
     ));
   }
+}
+
+/// The service explicitly confirmed that no draft bytes reached the shell.
+class ScrollDraftNotSent implements Exception {
+  const ScrollDraftNotSent({required this.waitForReady});
+  final bool waitForReady;
 }

@@ -74,3 +74,32 @@ class ScrollDraft {
     return file.readAsString(encoding: utf8);
   }
 }
+
+/// Single volatile outbox slot. Cleared only after delivery, expiry or cancellation.
+class ScrollDraftQueue {
+  static const wait = Duration(minutes: 2);
+  ({String text, String recipient, DateTime deadline})? _pending;
+
+  bool get isPending => _pending != null;
+  bool matches(String? recipient) => _pending?.recipient == recipient && isPending;
+  bool expired(DateTime now) => _pending != null && !now.isBefore(_pending!.deadline);
+
+  bool enqueue(String text, String recipient, DateTime now) {
+    if (isPending || text.isEmpty || recipient.isEmpty) return false;
+    _pending = (text: text, recipient: recipient, deadline: now.add(wait));
+    return true;
+  }
+
+  bool canPaste({required bool bracketed}) {
+    final text = _pending?.text;
+    if (text == null) return false;
+    return bracketed || !text.contains(RegExp(r'[\r\n\t]'));
+  }
+
+  String? textFor(String recipient, DateTime now) {
+    if (!matches(recipient) || expired(now)) return null;
+    return _pending!.text;
+  }
+
+  void clear() => _pending = null;
+}
