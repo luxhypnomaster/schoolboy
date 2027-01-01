@@ -347,13 +347,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
               saved.connectionType == ConnectionType.iroh &&
               saved.endpointId == qr.endpoint &&
               saved.username == qr.username &&
+              saved.tmuxSession == qr.tmux &&
               saved.hostKey == qr.hostKey &&
               (saved.identityIds == null ||
                   saved.identityIds!.contains(identityId)))
           .firstOrNull;
       final profile = SavedConnection(
         target: qr.target,
-        name: qr.name,
+        profileId: matchingSaved?.profileId,
+        name: matchingSaved?.name ?? qr.name,
         colorScheme: matchingSaved?.colorScheme,
         overrideRelays: matchingSaved?.overrideRelays ?? false,
         useDefaultRelays: matchingSaved?.useDefaultRelays ?? true,
@@ -653,7 +655,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
           _cancelBackgroundWait = null;
           FlutterForegroundTask.removeTaskDataCallback(onData);
         }
-        if (tmuxName != null) widget.onTmuxChanged?.call(tmuxName);
+        if (tmuxName != null && pairedProfile == null) {
+          widget.onTmuxChanged?.call(tmuxName);
+        }
 
         if (connectionType != ConnectionType.local && pairedProfile == null) {
           await ConnectionStorage.instance.save(
