@@ -115,9 +115,20 @@ class PairingRejected implements Exception {
   const PairingRejected();
 }
 
+/// Transport-level failure while opening the temporary pairing channel before
+/// the public key was transmitted. Extends [FormatException] for compatibility.
+class PairingTransportException extends FormatException {
+  const PairingTransportException(super.message);
+}
+
 /// Uses the existing Iroh bridge. The QR pins the temporary Iroh endpoint.
 /// An unconfirmed write can be resolved by attempting SSH with the same key.
-Future<bool> registerSchoolboyKey(SchoolboyQr qr, StoredKey key) async {
+Future<bool> registerSchoolboyKey(
+  SchoolboyQr qr,
+  StoredKey key, {
+  Future<int> Function(String endpointId)? connectBridge,
+  Future<void> Function(int port)? disconnectBridge,
+}) async {
   if (qr.sample) throw const PairingRejected();
   ScrollDiag.event('PAIR_BEGIN');
   var port = 0;
@@ -125,11 +136,13 @@ Future<bool> registerSchoolboyKey(SchoolboyQr qr, StoredKey key) async {
   var sent = false;
   try {
     ScrollDiag.event('PAIR_BRIDGE_BEGIN');
-    port = await connectIroh(
-      endpointId: qr.pairEndpoint,
-      relayUrls: [],
-      extraRelayUrls: [],
-    );
+    port = connectBridge != null
+        ? await connectBridge(qr.pairEndpoint)
+        : await connectIroh(
+            endpointId: qr.pairEndpoint,
+            relayUrls: [],
+            extraRelayUrls: [],
+          );
     ScrollDiag.event('PAIR_BRIDGE_READY');
     final connection = await Socket.connect(
       '127.0.0.1',
@@ -169,14 +182,17 @@ Future<bool> registerSchoolboyKey(SchoolboyQr qr, StoredKey key) async {
   } catch (_) {
     ScrollDiag.event(sent ? 'PAIR_ACK_UNCONFIRMED' : 'PAIR_TRANSPORT_FAILED');
     if (sent) return false;
-    throw const FormatException(
-      'Канал сопряжения недоступен. Проверьте свежий QR.',
+    throw const PairingTransportException(
+      'Канал сопряжения временно недоступен (ошибка транспорта). Повторите попытку или проверьте свежий QR.',
     );
   } finally {
     socket?.destroy();
     if (port != 0) {
       try {
-        await disconnectIroh(port: port).timeout(const Duration(seconds: 3));
+        await (disconnectBridge != null
+                ? disconnectBridge(port)
+                : disconnectIroh(port: port))
+            .timeout(const Duration(seconds: 3));
       } catch (_) {}
     }
   }

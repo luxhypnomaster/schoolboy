@@ -75,6 +75,10 @@ class ConnectScreen extends StatefulWidget {
   final bool returnResult;
   final Future<String?> Function()? scanQr;
   final Future<void> Function()? ensureService;
+  @visibleForTesting
+  final Future<bool> Function(SchoolboyQr qr, StoredKey key)? registerKey;
+  @visibleForTesting
+  final Future<void> Function(String target, SavedConnection profile)? connectPaired;
   final SavedConnection? autoProfile;
   final String? scrollTmux;
   final ValueChanged<String>? onTmuxChanged;
@@ -87,6 +91,8 @@ class ConnectScreen extends StatefulWidget {
     this.returnResult = false,
     this.scanQr,
     this.ensureService,
+    this.registerKey,
+    this.connectPaired,
     this.autoProfile,
     this.scrollTmux,
     this.onTmuxChanged,
@@ -332,29 +338,71 @@ class _ConnectScreenState extends State<ConnectScreen> {
       }
       final keys = KeyStorage.instance;
       final name = '${qr.username}-${qr.endpoint}';
+      final identityId = localIdentityId(name);
       final existing = (await keys.listKeys()).where((key) => key.name == name).firstOrNull;
       final key = existing ?? await keys.generateKey(name);
       ScrollDiag.event(existing == null ? 'PAIR_KEY_CREATED' : 'PAIR_KEY_REUSED');
-      final registered = await registerSchoolboyKey(qr, key);
-      if (!registered) {
-        ScrollDiag.event('PAIR_ABORT_UNCONFIRMED');
-        if (mounted) setState(() => _error = 'Регистрация ключа не подтверждена. Откройте свежий QR и повторите сопряжение.');
-        return;
-      }
+      final matchingSaved = profiles
+          .where((saved) =>
+              saved.connectionType == ConnectionType.iroh &&
+              saved.endpointId == qr.endpoint &&
+              saved.username == qr.username &&
+              saved.tmuxSession == qr.tmux &&
+              saved.hostKey == qr.hostKey &&
+              (saved.identityIds == null ||
+                  saved.identityIds!.contains(identityId)))
+          .firstOrNull;
       final profile = SavedConnection(
         target: qr.target,
-        name: qr.name,
-        identityIds: [localIdentityId(name)],
+        profileId: matchingSaved?.profileId,
+        name: matchingSaved?.name ?? qr.name,
+        colorScheme: matchingSaved?.colorScheme,
+        overrideRelays: matchingSaved?.overrideRelays ?? false,
+        useDefaultRelays: matchingSaved?.useDefaultRelays ?? true,
+        customRelayUrls: matchingSaved?.customRelayUrls ?? const [],
+        identityIds: [identityId],
         hostKey: qr.hostKey,
         tmuxSession: qr.tmux,
         irohPort: qr.port,
       );
-      await ConnectionStorage.instance.save(profile);
-      ScrollDiag.event('PAIR_PROFILE_SAVED');
-      if (mounted) {
+      Future<void> connectWithProfile(SavedConnection targetProfile) async {
         ScrollDiag.event('PAIR_SSH_BEGIN');
-        await _connectTo(qr.target, pairedProfile: profile);
+        final hook = widget.connectPaired;
+        if (hook != null) {
+          await hook(qr.target, targetProfile);
+        } else {
+          await _connectTo(
+            qr.target,
+            overrideRelays: targetProfile.overrideRelays,
+            useDefaultRelays: targetProfile.useDefaultRelays,
+            customRelayUrls: targetProfile.customRelayUrls,
+            pairedProfile: targetProfile,
+          );
+        }
       }
+      final bool registered;
+      try {
+        registered = await (widget.registerKey ?? registerSchoolboyKey)(qr, key);
+      } on PairingTransportException {
+        if (existing == null || matchingSaved == null) rethrow;
+        // A previously paired station already has a pinned profile and local
+        // key. Verify via SSH instead of failing solely because the temporary
+        // pairing channel is unreachable or expired.
+        ScrollDiag.event('PAIR_TRANSPORT_FALLBACK_SSH');
+        if (mounted) await connectWithProfile(profile);
+        return;
+      }
+      if (registered) {
+        await ConnectionStorage.instance.save(profile);
+        ScrollDiag.event('PAIR_PROFILE_SAVED');
+      } else {
+        // The public key may already be committed in authorized_keys even when
+        // the ACK was lost, delayed, or malformed. Verify via SSH with the same
+        // key and pinned host key; ScrollHome._onReady saves the profile only
+        // after SSH authentication succeeds.
+        ScrollDiag.event('PAIR_UNCONFIRMED_SSH_VERIFY');
+      }
+      if (mounted) await connectWithProfile(profile);
     } on PairingRejected {
       if (mounted) setState(() => _error = 'Сопряжение отклонено. Откройте свежий QR на ноутбуке.');
     } on FormatException catch (error) {
@@ -607,7 +655,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
           _cancelBackgroundWait = null;
           FlutterForegroundTask.removeTaskDataCallback(onData);
         }
-        if (tmuxName != null) widget.onTmuxChanged?.call(tmuxName);
+        if (tmuxName != null && pairedProfile == null) {
+          widget.onTmuxChanged?.call(tmuxName);
+        }
 
         if (connectionType != ConnectionType.local && pairedProfile == null) {
           await ConnectionStorage.instance.save(

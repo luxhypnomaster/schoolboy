@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:iroh_ssh_app/models/connection_target.dart';
 import 'package:iroh_ssh_app/models/connection_type.dart';
 import 'package:path_provider/path_provider.dart';
@@ -173,8 +174,7 @@ class ConnectionStorage {
     return _cache!;
   }
 
-  Future<void> save(SavedConnection connection) async {
-    final connections = await list();
+  Future<void> save(SavedConnection connection) => _mutate((connections) {
     final existing = connections.indexWhere(
       (c) => c.profileId == connection.profileId,
     );
@@ -183,26 +183,44 @@ class ConnectionStorage {
     } else {
       connections.insert(0, connection);
     }
-    await _write(connections);
-  }
+  });
 
-  Future<void> deleteProfile(String profileId) async {
-    final connections = await list();
+  Future<void> deleteProfile(String profileId) => _mutate((connections) {
     connections.removeWhere((c) => c.profileId == profileId);
-    await _write(connections);
+  });
+
+  Future<void> delete(String target) => _mutate((connections) {
+    connections.removeWhere((c) => c.target == target);
+  });
+
+  Future<void> _pending = Future<void>.value();
+
+  Future<void> _mutate(void Function(List<SavedConnection>) change) {
+    final previous = _pending;
+    return _pending = () async {
+      try {
+        await previous;
+      } catch (_) {
+        // A failed write must not block later changes.
+      }
+      final connections = List<SavedConnection>.of(await list());
+      change(connections);
+      await _write(connections);
+    }();
   }
 
-  Future<void> delete(String target) async {
-    final connections = await list();
-    connections.removeWhere((c) => c.target == target);
-    await _write(connections);
-  }
+  @visibleForTesting
+  void clearCache() => _cache = null;
 
   Future<void> _write(List<SavedConnection> connections) async {
-    _cache = connections;
     final f = await _file;
-    await f.writeAsString(
+    await f.parent.create(recursive: true);
+    final pending = File('${f.path}.tmp');
+    await pending.writeAsString(
       jsonEncode(connections.map((c) => c.toJson()).toList()),
+      flush: true,
     );
+    await pending.rename(f.path);
+    _cache = connections;
   }
 }
