@@ -26,6 +26,6 @@ String tmuxStatusCommand(String target) {
   if (!RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(target)) {
     throw ArgumentError('invalid tmux target');
   }
-  return "tmux show-options -v -t '=$target' status && "
-      "tmux show-options -v -t '=$target' status-position";
+  return "tmux show-options -Av -t '=$target:' status && "
+      "tmux show-options -Av -t '=$target:' status-position";
 }
